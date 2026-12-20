@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "orch-router",
   "name": "Orch Router",
-  "version": "0.1.0",
-  "description": "Model-agnostic multi-agent quota router, orchestration work log, and native sidebar dashboard for Orca.",
+  "version": "0.2.0",
+  "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/TfiyuenLau/orca-orch",
   "engines": {
@@ -25,10 +25,10 @@
     "statusBarItems": [
       {
         "id": "orch-router-status",
-        "text": "Orch: balanced",
+        "text": "路由：均衡",
         "icon": "layers",
         "tone": "neutral",
-        "tooltip": "Orch Router: active routing profile, quota health & workers",
+        "tooltip": "Orch Router：当前路由策略、额度池水位与活跃子话题",
         "alignment": "right",
         "command": "orch-router.openPanel"
       }
@@ -36,25 +36,25 @@
     "commands": [
       {
         "id": "orch-router.openPanel",
-        "title": "Orch Router: Open Routing Dashboard",
+        "title": "Orch Router：打开路由仪表盘",
         "when": "global"
       },
       {
         "id": "orch-router.refresh",
-        "title": "Orch Router: Refresh Models & Quotas",
+        "title": "Orch Router：刷新实时模型列表与额度池",
         "when": "global"
       },
       {
         "id": "orch-router.syncSkill",
-        "title": "Orch Router: Install / Sync /orca-orch Skill",
+        "title": "Orch Router：安装或同步 /orca-orch 技能",
         "when": "global"
       }
     ],
     "settings": [
       {
         "key": "defaultProfile",
-        "title": "Default Routing Profile",
-        "description": "Initial routing policy applied when starting Orca.",
+        "title": "默认路由策略档位",
+        "description": "Orca 启动后默认采用的额度调度与思考强度策略。",
         "type": "string",
         "default": "balanced",
         "enum": [
@@ -63,15 +63,15 @@
           "saver"
         ],
         "enumLabels": [
-          "Balanced (load-balanced dual-window)",
-          "Quality (prefer frontier & deeper effort)",
-          "Saver (conserve tight quotas)"
+          "均衡模式（5h 与周额度双窗口负载均衡）",
+          "质量优先（偏向旗舰档位与更深思考）",
+          "省额优先（优先保护偏紧额度池）"
         ]
       },
       {
         "key": "criticalQuotaPct",
-        "title": "Circuit-Breaker Threshold (%)",
-        "description": "Pool remaining percentage at or below which automatic circuit-breaking marks the pool critical.",
+        "title": "额度熔断阈值（%）",
+        "description": "额度池剩余比例低于或等于该阈值时触发自动熔断，优先分流至其他健康池。",
         "type": "integer",
         "default": 5,
         "minimum": 1,
@@ -79,8 +79,8 @@
       },
       {
         "key": "tightQuotaPct",
-        "title": "Tight Quota Warning Threshold (%)",
-        "description": "Pool remaining percentage at or below which routing shifts traffic toward healthier pools.",
+        "title": "额度偏紧预警阈值（%）",
+        "description": "额度池剩余比例低于或等于该阈值时标记为偏紧，自动降低其路由权重。",
         "type": "integer",
         "default": 25,
         "minimum": 10,
@@ -88,8 +88,8 @@
       },
       {
         "key": "pollIntervalSec",
-        "title": "Background Refresh Interval (seconds)",
-        "description": "How often the worker refreshes quota pools and active workers in the background.",
+        "title": "后台额度轮询间隔（秒）",
+        "description": "后台 Worker 定时刷新各额度池与活跃子话题的间隔（模型列表每 10 分钟自动同步一次）。",
         "type": "integer",
         "default": 60,
         "minimum": 15,
@@ -97,15 +97,15 @@
       },
       {
         "key": "captureManualLaunches",
-        "title": "Capture Manual Agent Launches",
-        "description": "Passively record non-/orca-orch agent launches in the routing work log (tagged as manual).",
+        "title": "被动捕获手动启动的 Agent",
+        "description": "将非 /orca-orch 发起的 Agent 启动也记录到路由工作日志中（标记为「手动启动」）。",
         "type": "boolean",
         "default": true
       },
       {
         "key": "autoSyncSkill",
-        "title": "Auto-Sync /orca-orch Skill on Startup",
-        "description": "Automatically keep ~/.agents/skills/orca-orch/SKILL.md in sync when the plugin activates.",
+        "title": "启动与更新时自动同步 /orca-orch 技能",
+        "description": "插件激活或升级后，自动保持 ~/.agents/skills/orca-orch/SKILL.md 为最新版本。",
         "type": "boolean",
         "default": true
       }

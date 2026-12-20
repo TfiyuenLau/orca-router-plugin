@@ -54,21 +54,25 @@ const AUTO_MODEL_VALUE = '__auto__'
 const TIER_META: ReadonlyArray<{
   tier: AbstractTier
   title: string
+  shortLabel: string
   description: string
 }> = [
   {
     tier: 'frontier',
-    title: 'Frontier · 旗舰攻坚',
-    description: '高复杂度架构设计、跨模块疑难排查与最终审查'
+    title: '旗舰攻坚',
+    shortLabel: '旗舰',
+    description: '高复杂度架构设计、跨模块疑难排查与关键审查'
   },
   {
     tier: 'workhorse',
-    title: 'Workhorse · 日常主力',
-    description: '常规功能实现、测试编写、重构与代码审阅'
+    title: '日常主力',
+    shortLabel: '主力',
+    description: '常规功能实现、单元测试、重构与代码审阅'
   },
   {
     tier: 'fast',
-    title: 'Fast · 轻量探索',
+    title: '轻量探索',
+    shortLabel: '轻量',
     description: '只读代码检索、文档整理与快速状态核查'
   }
 ]
@@ -76,25 +80,25 @@ const TIER_META: ReadonlyArray<{
 const PROFILE_OPTIONS = [
   {
     value: 'balanced',
-    label: 'balanced · 均衡双窗口',
-    description: '综合 5h 与周窗口剩余额度自动负载均衡'
+    label: '均衡模式',
+    description: '综合 5 小时与周窗口剩余额度自动负载均衡'
   },
   {
     value: 'quality',
-    label: 'quality · 质量优先',
+    label: '质量优先',
     description: '优先选择旗舰能力池与更深思考强度'
   },
   {
     value: 'saver',
-    label: 'saver · 省额优先',
+    label: '省额优先',
     description: '优先避开偏紧额度池，保留高阶容量'
   }
 ] as const
 
 const SOURCE_FILTER_OPTIONS = [
   { value: 'all', label: '全部来源' },
-  { value: 'orca-orch', label: '编排路由 (orca-orch)' },
-  { value: 'manual', label: '手动捕获 (manual)' }
+  { value: 'orca-orch', label: '编排路由' },
+  { value: 'manual', label: '手动启动' }
 ] as const
 
 const STATUS_FILTER_OPTIONS = [
@@ -215,20 +219,100 @@ function logStatusLabel(status: RoutingLogStatus): string {
   }
 }
 
+function profileLabel(profile: RoutingProfile): string {
+  switch (profile) {
+    case 'balanced':
+      return '均衡'
+    case 'quality':
+      return '质量'
+    case 'saver':
+      return '省额'
+  }
+}
+
+function sourceLabel(source: RoutingLogSource): string {
+  return source === 'orca-orch' ? '编排路由' : '手动启动'
+}
+
+function tierLabel(tier: AbstractTier | null | string): string {
+  switch (tier) {
+    case 'frontier':
+      return '旗舰'
+    case 'workhorse':
+      return '主力'
+    case 'fast':
+      return '轻量'
+    default:
+      return '未分级'
+  }
+}
+
+function effortLabel(effort: string | null): string {
+  if (!effort) return '思考：默认'
+  switch (effort.toLowerCase()) {
+    case 'none':
+    case 'off':
+      return '思考：关闭'
+    case 'minimal':
+      return '思考：极低'
+    case 'low':
+      return '思考：低'
+    case 'medium':
+    case 'med':
+      return '思考：中'
+    case 'high':
+      return '思考：高'
+    case 'xhigh':
+    case 'extra':
+      return '思考：极高'
+    case 'max':
+      return '思考：最高'
+    case 'ultra':
+      return '思考：极限'
+    default:
+      return `思考：${effort}`
+  }
+}
+
+function poolDisplayLabel(poolId: string): string {
+  if (poolId === 'codex:default') return 'Codex 额度池'
+  if (poolId === 'antigravity:gemini') return 'AGY Gemini 池'
+  if (poolId === 'antigravity:claude-gpt') return 'AGY Claude/GPT 池'
+  return poolId
+}
+
+function telemetrySourceLabel(source: string): string {
+  switch (source) {
+    case 'agy-cli':
+      return 'AGY 实时额度'
+    case 'codex-sessions':
+    case 'codex-app-server':
+      return 'Codex 实时限额'
+    case 'discovered':
+    case 'fallback':
+      return '自动发现'
+    default:
+      return source
+  }
+}
+
 function tierTone(tier: AbstractTier | null): Tone {
   if (tier === 'frontier') return 'accent'
   if (tier === 'workhorse') return 'success'
   return 'neutral'
 }
 
-function recordToKeyValueItems(record: Record<string, number>): KeyValueItem[] {
+function recordToKeyValueItems(
+  record: Record<string, number>,
+  formatKey?: (key: string) => string
+): KeyValueItem[] {
   const entries = Object.entries(record)
   if (entries.length === 0) {
     return [{ label: '暂无记录', value: '—' }]
   }
   return entries
     .sort((a, b) => b[1] - a[1])
-    .map(([key, count]) => ({ label: key, value: count }))
+    .map(([key, count]) => ({ label: formatKey ? formatKey(key) : key, value: count }))
 }
 
 function getStatsForPeriod(snapshot: DashboardSnapshot, period: StatsPeriod): RoutingStats {
@@ -337,7 +421,7 @@ async function handleSetProfile(profile: RoutingProfile): Promise<void> {
   try {
     const next = await plugin.request('router.setProfile', { profile })
     set(snapshotAtom, next)
-    set(noticeAtom, `路由策略已切换为 ${profile}`)
+    set(noticeAtom, `路由策略已切换为「${profileLabel(profile)}模式」`)
   } catch (err) {
     set(actionErrorAtom, formatError(err))
   }
@@ -427,7 +511,7 @@ function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
             {pool.label}
           </Text>
           <Text size="xs" muted>
-            ({pool.source})
+            {telemetrySourceLabel(pool.source)}
           </Text>
         </Row>
         <Row gap="xs" align="center">
@@ -447,7 +531,7 @@ function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
 
       <Row align="center" gap="xs">
         <Text size="xs" muted>
-          5h
+          5h 窗口
         </Text>
         <Box grow>
           <Progress
@@ -456,12 +540,14 @@ function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
             value={pool.fiveHour.remainingPct ?? 0}
           />
         </Box>
-        <Text size="xs">{formatPct(pool.fiveHour.remainingPct)}</Text>
+        <Text size="xs" weight="medium">
+          {formatPct(pool.fiveHour.remainingPct)}
+        </Text>
       </Row>
 
       <Row align="center" gap="xs">
         <Text size="xs" muted>
-          周窗
+          周窗口
         </Text>
         <Box grow>
           <Progress
@@ -470,7 +556,9 @@ function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
             value={pool.weekly.remainingPct ?? 0}
           />
         </Box>
-        <Text size="xs">{formatPct(pool.weekly.remainingPct)}</Text>
+        <Text size="xs" weight="medium">
+          {formatPct(pool.weekly.remainingPct)}
+        </Text>
       </Row>
 
       {pool.note ? (
@@ -491,19 +579,21 @@ function LogItemCard({ entry }: { entry: RoutingLogEntry }) {
           {entry.taskTitle || '未命名任务'}
         </Text>
         <Row gap="xs" align="center">
-          <Badge tone={entry.source === 'orca-orch' ? 'accent' : 'neutral'}>{entry.source}</Badge>
+          <Badge tone={entry.source === 'orca-orch' ? 'accent' : 'neutral'}>
+            {sourceLabel(entry.source)}
+          </Badge>
           <Badge tone={logStatusTone(entry.status)}>{logStatusLabel(entry.status)}</Badge>
         </Row>
       </Row>
 
       <Row gap="xs" align="center" wrap>
-        <Text size="xs" weight="medium">
-          {entry.modelLabel || entry.model || '默认'}
+        <Text size="xs" weight="semibold">
+          {entry.modelLabel || entry.model || '默认模型'}
         </Text>
-        <Badge tone="neutral">{entry.resolvedEffort || 'default'}</Badge>
-        <Badge tone={tierTone(entry.tier)}>{entry.tier || '-'}</Badge>
+        <Badge tone="neutral">{effortLabel(entry.resolvedEffort)}</Badge>
+        <Badge tone={tierTone(entry.tier)}>{tierLabel(entry.tier)}</Badge>
         <Text size="xs" muted>
-          {entry.agent} · {entry.poolId}
+          {poolDisplayLabel(entry.poolId)}
         </Text>
       </Row>
 
@@ -582,13 +672,13 @@ function WorkerItemCard({ worker }: { worker: ActiveWorkerSummary }) {
       </Row>
 
       <Row gap="xs" align="center" wrap>
-        <Text size="xs" weight="medium">
-          {worker.modelLabel || worker.model || '默认'}
+        <Text size="xs" weight="semibold">
+          {worker.modelLabel || worker.model || '默认模型'}
         </Text>
-        <Badge tone="neutral">{worker.effort || 'default'}</Badge>
-        <Badge tone={tierTone(worker.tier)}>{worker.tier || '-'}</Badge>
+        <Badge tone="neutral">{effortLabel(worker.effort)}</Badge>
+        <Badge tone={tierTone(worker.tier)}>{tierLabel(worker.tier)}</Badge>
         <Text size="xs" muted>
-          {worker.agent} · {worker.poolId}
+          {poolDisplayLabel(worker.poolId)}
         </Text>
         <RelativeTime at={worker.startedAt} format="duration" muted />
       </Row>
@@ -653,13 +743,15 @@ function TierOverrideCard({
     }))
   ]
 
-  if (
+  const isOfflinePreferred = Boolean(
     override.preferredModelKey &&
-    !eligibleModels.some((m) => m.key === override.preferredModelKey)
-  ) {
+      !eligibleModels.some((m) => m.key === override.preferredModelKey)
+  )
+
+  if (isOfflinePreferred && override.preferredModelKey) {
     options.push({
       value: override.preferredModelKey,
-      label: `${override.preferredModelKey} (离线)`
+      label: `${override.preferredModelKey}（已不在实时列表）`
     })
   }
 
@@ -669,15 +761,20 @@ function TierOverrideCard({
     <Card title={title} description={description}>
       <Stack gap="sm">
         <Select
-          label={`${title} 首选模型`}
+          label={`${title}首选模型`}
           value={selectValue}
           options={options}
           onChange={(val) => void handleSetPreferredModel(tier, val)}
         />
-        <Collapsible title={`${tier} 排除模型（黑名单）`}>
+        {isOfflinePreferred ? (
+          <Text size="xs" tone="warning">
+            该首选模型已不在当前实时目录中，路由时将自动回退至最新可用模型。
+          </Text>
+        ) : null}
+        <Collapsible title={`${title} · 排除模型名单`}>
           {eligibleModels.length === 0 ? (
             <Text size="xs" muted>
-              暂无可用工作模型，请先刷新模型列表。
+              暂无可用工作模型，请点击顶部刷新按钮重新探测。
             </Text>
           ) : (
             <Stack gap="xs">
@@ -685,7 +782,7 @@ function TierOverrideCard({
                 <Checkbox
                   key={m.key}
                   label={`${m.label} (${m.agent})`}
-                  description={m.poolId}
+                  description={poolDisplayLabel(m.poolId)}
                   checked={override.excludedModelKeys.includes(m.key)}
                   onChange={() => void handleToggleExcludedModel(tier, m.key)}
                 />
@@ -713,7 +810,7 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
     { value: 'all', label: '全部额度池' },
     ...Array.from(poolIds)
       .sort()
-      .map((poolId) => ({ value: poolId, label: poolId }))
+      .map((poolId) => ({ value: poolId, label: poolDisplayLabel(poolId) }))
   ]
 
   const poolFilter = poolOptions.some((o) => o.value === rawPoolFilter) ? rawPoolFilter : 'all'
@@ -873,11 +970,17 @@ function StatsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
       </Card>
 
       <Card title="按额度池分布">
-        <KeyValue label="按额度池分布" items={recordToKeyValueItems(stats.byPool)} />
+        <KeyValue
+          label="按额度池分布"
+          items={recordToKeyValueItems(stats.byPool, poolDisplayLabel)}
+        />
       </Card>
 
       <Card title="按抽象档位分布">
-        <KeyValue label="按抽象档位分布" items={recordToKeyValueItems(stats.byTier)} />
+        <KeyValue
+          label="按抽象档位分布"
+          items={recordToKeyValueItems(stats.byTier, tierLabel)}
+        />
       </Card>
 
       <Row gap="xs" wrap>
@@ -911,30 +1014,50 @@ export default function Panel() {
   const activeTab = read(activeTabAtom)
 
   const errorMessage = actionError || snapshot?.lastError || null
+  const eligibleModelCount = snapshot
+    ? snapshot.state.models.filter((m) => m.isWorkerEligible).length
+    : 0
 
   return (
     <Stack gap="md">
-      <Row justify="between" align="center" gap="xs" wrap>
-        <Row gap="xs" align="center">
-          <Heading level={2}>Orch Router</Heading>
-          {snapshot ? (
-            <Badge tone={profileTone(snapshot.state.profile)}>{snapshot.state.profile}</Badge>
-          ) : null}
+      <Stack gap="xs">
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Row gap="xs" align="center">
+            <Heading level={2}>Orch Router</Heading>
+            {snapshot ? (
+              <Badge tone={profileTone(snapshot.state.profile)}>
+                {profileLabel(snapshot.state.profile)}
+              </Badge>
+            ) : null}
+          </Row>
+          <Row gap="xs" align="center">
+            {snapshot && !snapshot.skillInstalled ? (
+              <Button size="xs" variant="outline" icon="upload" onPress={handleSyncSkill}>
+                同步技能
+              </Button>
+            ) : null}
+            <IconButton
+              icon="refresh"
+              label="刷新"
+              tooltip="立即重新探测最新模型列表与额度池"
+              disabled={refreshing}
+              onPress={handleRefresh}
+            />
+          </Row>
         </Row>
-        <Row gap="xs" align="center">
-          {snapshot && !snapshot.skillInstalled ? (
-            <Button size="xs" variant="outline" icon="upload" onPress={handleSyncSkill}>
-              同步 Skill
-            </Button>
-          ) : null}
-          <IconButton
-            icon="refresh"
-            label="刷新"
-            disabled={refreshing}
-            onPress={handleRefresh}
-          />
-        </Row>
-      </Row>
+        {snapshot ? (
+          <Row justify="between" align="center" gap="xs" wrap>
+            <Text size="xs" muted>
+              {`实时模型目录：${eligibleModelCount} 个可用（自动随上游新模型更新）`}
+            </Text>
+            {snapshot.state.lastProbeAt ? (
+              <Text size="xs" muted>
+                更新于 <RelativeTime at={snapshot.state.lastProbeAt} format="short" muted />
+              </Text>
+            ) : null}
+          </Row>
+        ) : null}
+      </Stack>
 
       {errorMessage ? (
         <Callout tone="danger" title="状态异常" icon="error">

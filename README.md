@@ -2,108 +2,196 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-**模型无关的多 Agent 额度路由 + Orca 原生侧边栏仪表盘。** / *Model-agnostic multi-agent quota router, routing work log and native sidebar dashboard for Orca.*
+面向 **Orca** 的**模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘**插件。
 
-Orch Router 让 `/orca-orch` 在 Orca 原生 `/orchestration` 之上，按 **实时** 的 agent / 模型 / 推理强度 / 额度（5 小时窗口 + 每周窗口）为每个子任务挑选最合适的 worker，并把派发记录写回 Orca 面板。
-插件与代码中 **不硬编码任何具体模型名或版本代号**：模型列表、可选 effort 与额度池全部在运行时探测。
+Orch Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽象路由体系：每次调用 `/orca-orch` 时，实时探测当前已安装 Agent 的**最新模型目录**与 **5 小时 / 周窗口剩余额度**，由协调器 LLM 按抽象档位与任务亲和度动态选择 `{agent, model, effort}`，严格通过 Orca 原生 `orca orchestration worker-start` 派发子话题，并在 Orca 原生侧边栏面板和底部状态栏中实时呈现工作日志与额度水位。
 
-## 架构 / Architecture
+---
 
-```
- /orca-orch (SKILL.md)         ← 协调者 LLM 读取并遵循
-        │  ① ORCA skills get orchestration   （始终加载与当前 Orca 版本匹配的原生指南）
-        │  ② orch_get_routing_context ───────────────► MCP Server  mcp/server.mjs  (零依赖, stdio JSON-RPC)
-        │  ③ LLM 在 candidates 中自行选择 {agent, model, effort}      │  orca agent models --json
-        │  ④ orca orchestration worker-start …                         │  agy usage
-        │  ⑤ orch_record_dispatch / orch_update_dispatch               │  ~/.codex/sessions/**/*.jsonl (rate_limits)
-        ▼                                                              ▼
- Orca 原生 /orchestration        共享状态  ~/.orch-router/state.json  (RouterState, 原子写入)
-                                        ▲
- Plugin Worker (src/worker.ts) ─────────┘── Native Components 面板 (src/panel.tsx) + 状态栏 (Orch: <profile>)
-```
+## 核心特性
 
-| 组件 / Component | 路径 / Path | 作用 / Role |
-| --- | --- | --- |
-| Plugin Worker | `src/worker.ts` | 后台刷新额度与 worker、读写 `state.json`、同步 skill |
-| Native UI | `src/panel.tsx` + 状态栏 | 路由档位、模型 override、额度池、工作日志与统计 |
-| MCP Server | `mcp/server.mjs` | 6 个工具：`orch_get_routing_context`、`orch_resolve_effort`、`orch_record_dispatch`、`orch_update_dispatch`、`orch_report_rate_limit`、`orch_get_logs` |
-| Skill | `skills/orca-orch/SKILL.md` | `/orca-orch` 工作流，最终仍走 Orca 原生 `/orchestration` |
-| Skill sync | `src/skill-sync.ts`, `scripts/sync-skill.mjs` | 安装到 `~/.agents/skills/orca-orch/SKILL.md` |
+### 1. 模型列表全自动实时发现（永不过时）
 
-共享状态目录由 `ORCH_ROUTER_DATA_DIR` 指定，默认 `~/.orch-router`。`state.json` 缺失或损坏时会自动回退到空状态。
+插件代码、路由规则与 `/orca-orch` 技能中**不硬编码任何具体模型型号或代际名称**。模型列表完全在运行时动态获取，当模型厂商发布新前沿模型或下线旧模型时会自动同步变化：
 
-## 零硬编码模型的抽象路由 / Abstract routing
+- **数据来源**：实时调用 `orca agent models --json` 读取当前宿主上各已安装 Agent（如 `codex`、`antigravity` 及未来扩展的任意 Agent）的实时模型目录、默认标记、描述信息与声明的思考强度列表（`efforts`）。
+- **四重自动刷新机制**：
+  1. **插件启动 / 升级重启时**立即探测最新模型目录与额度池；
+  2. **后台定时同步**：额度池按设置间隔（默认 60 秒）轮询，模型目录每 **10 分钟**自动重新探测一次；
+  3. **每次 `/orca-orch` 路由前**：MCP 工具 `orch_get_routing_context` 会按 15 秒缓存窗口（或 `forceRefresh: true`）实时拉取最新模型与额度，并过滤掉非 Worker 类型的内置编排器模型；
+  4. **面板手动刷新**：点击侧边栏右上角刷新按钮（或命令面板执行 `Orch Router：刷新实时模型列表与额度池`）可立即触发全量同步。
+- **旧模型下线兼容**：若用户在 UI 槽位中曾手动绑定过某个首选模型，而该模型随后被厂商下线，面板会自动标记「已不在实时列表」，路由时安全回退至最新可用模型，不会导致派发失败。
 
-- **抽象档位 tier**：`frontier`（最强推理）｜`workhorse`（均衡主力）｜`fast`（轻量低延迟）。
-  具体由协调者根据实时 `label` / `description` / `efforts` 判断，用户可在面板里为每个 tier 设置首选或排除的模型。
-- **抽象 effort**：`light` / `standard` / `deep` / `extreme`，由 `orch_resolve_effort` 严格钳制到该模型 *实际声明* 的 efforts。
-  编码 / 评审类 workload（backend、frontend、refactor、review、debug）强制 **≥ medium**；仅超轻只读查询或 `saver` 档位允许 low。
-- **双窗口负载均衡 (5h + weekly)**：`healthScore = 0.7·min(5h, weekly) + 0.3·avg`，周窗口即将重置且仍有富余时加“快过期”奖励；
-  剩余 ≤ 25% 为 `tight`，≤ 5% 为 `critical`，429 / 手动冷却为 `cooldown`（熔断）。熔断池只有在全部池都熔断时才会被选择。
-- **软亲和**：backend / refactor / review / debug 略偏向推理 / codex 类池；frontend / research / docs 略偏向长上下文 / AGY 类池，额度紧张时可无缝跨池回退。
-- **遥测来源**：`orca agent models --json`、`agy usage`（两个额度池 `antigravity:gemini`、`antigravity:claude-gpt`）、最新 `~/.codex/sessions/**/*.jsonl` 的 `rate_limits`（`codex:default`）。结果缓存 15 秒，`forceRefresh: true` 可强制刷新；设置 `ORCH_ROUTER_DISABLE_LIVE_PROBE=1` 可关闭探测（离线 / 测试）。
+### 2. 双窗口负载均衡与抽象路由
 
-## 本地开发安装 / Local dev install
+- **三档抽象能力**：`旗舰攻坚 (frontier)`、`日常主力 (workhorse)`、`轻量探索 (fast)`，具体选型交由协调器 LLM 结合实时模型元数据动态择优，并支持在侧边栏面板中为每个档位点选「首选模型」或「排除名单」。
+- **动态思考强度映射**：抽象思考强度（`light` / `standard` / `deep` / `extreme`）自动钳制到目标模型实际声明的 `efforts` 档位；编码、重构、调试与审查类任务默认维持 **≥ medium** 底线，仅轻量只读探索或「省额优先」模式允许下探至 `low`。
+- **多池 5h + 周额度联合均衡**：独立纳管 `Codex 额度池`、`AGY Gemini 池` 与 `AGY Claude/GPT 池`（架构可插拔扩展其他 CLI），综合 5 小时窗口与周窗口剩余比例及重置倒计时计算健康度；剩余 ≤ 25% 标记偏紧，≤ 5% 或遇到 429 冷却自动熔断切池。
+- **软亲和 + 弹性跨池**：后端 / 重构 / 审查 / 调试软倾向高推理 / Codex 类额度池，前端 / 调研 / 文档软倾向长上下文 / AGY 类额度池，任一池额度紧张时无缝跨池替代。
 
-```sh
-orca plugin dev load .                        # 加载本目录；未批准前插件不会运行，退出码 3 并打印 fingerprint
-orca plugin dev load . --approve <fingerprint> # 使用上一步输出的 fingerprint 批准 (trusted-worker + MCP server)
-npm run sync-skill                # 把 /orca-orch skill 安装到 ~/.agents/skills/orca-orch/
-node scripts/sync-skill.mjs --dry-run   # 仅预览，不写入
-```
+### 3. Orca 原生 UI 仪表盘与工作日志
 
-插件设置 `autoSyncSkill`（默认开启）也会在启动时自动同步 skill；面板与命令面板里有 “Install / Sync /orca-orch Skill”。
-MCP Server 通过 `orca-plugin.json` 的 `contributes.mcpServers` 注册为 `orch_router`，也可手动运行：`node mcp/server.mjs`。
+- **原生组件面板**（`ui: "components"`，右侧边栏）：
+  - 顶部实时模型目录计数与上次同步时间、多池 5h / 周窗口进度条与一键解除冷却；
+  - **路由日志**：完整展示来源（`编排路由` / `手动启动`）、目标模型、思考强度、抽象档位、路由理由、Run/Task/Dispatch ID、耗时，支持多维筛选与一键聚焦对应子话题；
+  - **活跃子话题**：管理当前运行中的 Orca Worker，支持一键聚焦、保持打开（`keep-open`）或终止（`worker-stop`）；
+  - **策略与槽位**：一键切换「均衡模式 / 质量优先 / 省额优先」，配置各抽象档位首选与排除模型，查看并同步 `/orca-orch` 技能；
+  - **统计与导出**：按近 24 小时 / 近 7 天 / 全部统计各额度池与档位分布，支持导出 JSON 或 Markdown 报告。
+- **底部状态栏常驻条目**：实时显示当前策略档位、最紧额度池水位与活跃子话题数量。
 
-## 使用 /orca-orch / Usage
+---
 
-在任意 agent 会话中输入 `/orca-orch <任务描述>`。协调者会：
+## 架构总览
 
-1. 解析 `ORCA`（`ORCA_CLI_COMMAND` → `orca-dev` → `orca-ide` → `orca`）并执行 `ORCA skills get orchestration`；
-2. 对每个子任务调用 `orch_get_routing_context({ tier, workload })`；
-3. 在返回的 `candidates[].eligibleModels` 中自行选择 `{agent, model, effort}`（遵守 override、熔断、双窗口余量与 effort 下限）；
-4. 用 `ORCA orchestration worker-start --environment local --spec-file … --worktree <current|new-child> --agent … --model … --effort …` 原生派发（一次最多并行约 4 个，然后结束本轮等待 Orca 唤醒）；
-5. 立即 `orch_record_dispatch`，收到 `worker_done` / `escalation` 后 `orch_update_dispatch`，遇到 429 则 `orch_report_rate_limit`。
-
-## 验证与发布 / Validate & publish
-
-```sh
-npm run test:mcp                  # node --test mcp/server.test.mjs
-npm run validate                  # orca plugin validate . --json
-npm run check                     # orca plugin check . --json
-npm run test:plugin               # orca plugin test . --json
-npm run release-check             # 以上全部；加 -- --release-entry 额外输出 release-entry
-node scripts/release.mjs --release-entry
+```text
+用户调用 /orca-orch <任务>
+  │
+  ├─ 1. 执行 ORCA skills get orchestration        ← 始终加载与当前 Orca 版本匹配的原生编排指南
+  ├─ 2. 调用 MCP orch_get_routing_context ───────► mcp/server.mjs（零依赖 stdio MCP Server）
+  │                                                 ├─ 实时探测 orca agent models --json
+  │                                                 ├─ 实时探测 agy usage（Gemini + Claude/GPT 双池）
+  │                                                 └─ 读取 ~/.codex/sessions 最新 rate_limits
+  ├─ 3. 协调器 LLM 从实时候选目录择优 {agent, model, effort}
+  ├─ 4. 执行 ORCA orchestration worker-start …    ← 严格走 Orca 原生子话题与 worktree 隔离
+  └─ 5. 调用 orch_record_dispatch / orch_update_dispatch
+                                                    │
+                    ┌───────────────────────────────┘
+                    ▼
+          ~/.orch-router/state.json（原子持久化共享状态，支持 ORCH_ROUTER_DATA_DIR 覆盖）
+                    ▲
+                    │（文件变更 2.5s 内自动推送）
+       src/worker.ts（插件后台 Worker + Hook/Event 捕获）
+                    │
+                    ▼
+       src/panel.tsx（Orca 原生组件侧边栏） + 状态栏（路由：均衡）
 ```
 
-发布 (Publish，参见 <https://orca.dev/docs/plugins/publish>)：
+---
 
-1. 提交所有改动（Orca 从 Git `HEAD` 读取插件文件，未提交内容会被忽略）并打版本标签。
-2. 运行 `orca plugin release-entry . --json`，输出包含 `version`、完整 `commit`、`contentHash`、`minOrcaVersion`、`executionProfile` 等字段。**原样**粘贴，不要手改。
-3. 直接以该 Git 仓库（GitHub / GitLab）分发；或把条目放进你自己的 catalog 仓库根目录的 `orca-catalog.json`（对应插件 `id` 的 `releases` 数组，最新在前），再把 catalog 仓库添加到 Orca。
+## 安装与更新指南
 
-```jsonc
-// orca-catalog.json (示意 / sketch — 以 release-entry 实际输出为准)
-{
-  "plugins": [
-    { "id": "orch-router", "releases": [ /* ← 粘贴 orca plugin release-entry 的输出 */ ] }
-  ]
-}
+### 方式一：通过 Orca 图形界面（推荐日常用户）
+
+1. **安装**：打开 Orca **设置 → 插件（Plugins）**，选择从 Git URL 安装并填入：
+   ```text
+   https://github.com/TfiyuenLau/orca-orch.git
+   ```
+   核对插件权限列表后点击批准，安装完成即自动启用并同步 `/orca-orch` 技能到 `~/.agents/skills/orca-orch/SKILL.md`。
+2. **更新**：在 **设置 → 插件 → Orch Router** 中点击 **更新**（或开启自动更新）；如新版不满意，可直接在插件详情页一键回滚到上一版本。
+
+### 方式二：通过 Orca CLI 一键安装与更新
+
+**首次安装**（自动锁定最新 `vX.Y.Z` 版本标签；若仓库尚无标签则锁定 `main` 最新提交）：
+
+```bash
+# 第一步：检查插件权限并获取审批指纹
+orca plugin install https://github.com/TfiyuenLau/orca-orch.git
+
+# 第二步：核对权限清单后带指纹批准安装
+orca plugin install https://github.com/TfiyuenLau/orca-orch.git --approve <fingerprint>
 ```
 
-## 目录结构 / Layout
+**日常更新**（同仓库且未新增权限/命令时，Orca 会自动沿用已有授权，**无需再次审批**；重启后会自动同步最新 `/orca-orch` 技能）：
 
-```
-orca-plugin.json        插件清单（面板、状态栏、命令、设置、MCP）
-src/                    worker / panel / 共享类型 / skill-sync
-mcp/server.mjs          零依赖 MCP Server（+ server.test.mjs）
-skills/orca-orch/       /orca-orch skill
-scripts/                sync-skill.mjs, release.mjs
+```bash
+orca plugin update tfiyuenlau.orch-router
 ```
 
-Orca 插件开发参考 / Plugin authoring: <https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md>
+如果你已克隆本仓库到本地，也可以使用内置管理脚本一步完成安装/更新及技能同步：
 
-## 许可证 / License
+```bash
+npm run orca:install   # 等价于 node scripts/orca-manage.mjs install
+npm run orca:update    # 等价于 node scripts/orca-manage.mjs update
+```
+
+### 方式三：本地开发热重载模式
+
+适合修改源码实时预览（保存 `src/panel.tsx` 或 `src/worker.ts` 后 Orca 自动热重载）：
+
+```bash
+orca plugin dev load .
+# 首次需按提示加 --approve <fingerprint>
+npm run sync-skill     # 将本地 skills/orca-orch/SKILL.md 同步到 ~/.agents/skills/
+```
+
+---
+
+## 使用 `/orca-orch`
+
+安装并开启插件后，在任意新启动的 Agent 会话中输入：
+
+```text
+/orca-orch <你的需求或拆分目标>
+```
+
+协调器将自动：
+1. 调用 `orca skills get orchestration` 获取当前 Orca 版本的原生编排指令；
+2. 通过 `orch_router` MCP 实时获取最新可用模型目录与三池 5h / 周额度；
+3. 按抽象档位、双窗口负载均衡、软亲和度与思考强度底线选定最优 `{agent, model, effort}`；
+4. 通过 `orca orchestration worker-start --environment local ...` 并行派发原生子话题；
+5. 自动将每次路由决策、状态流转与 429 熔断同步到 Orca 右侧边栏 **Orch Router** 面板。
+
+---
+
+## 界面中文字体建议
+
+本插件侧边栏采用 Orca 官方原生组件模式（`"ui": "components"`），所有排版、主题色与字体均由 Orca 宿主统一渲染（插件无法也不应强行注入 CSS `font-family`）。
+
+如果在 Windows 下希望中文界面显示更清晰锐利，建议在 **Orca 设置 → 外观 / 字体（Interface Font）** 中选择现代中文字体（例如 `HarmonyOS Sans SC`、`Noto Sans SC`、`PingFang SC` 或 `Microsoft YaHei UI`），本插件面板与 Orca 宿主界面将自动同步生效。
+
+---
+
+## 校验与发版（维护者）
+
+```bash
+npm run validate         # 校验 orca-plugin.json 清单与能力声明
+npm run check            # 渲染面板全部检查场景（empty / active / tightQuota）
+npm run test:plugin      # 运行全部单测（核心引擎 + 面板 + Worker + MCP）
+npm run test:mcp         # 单独运行 MCP Server 端到端协议测试
+npm run release-check    # 执行上述全部发布门禁
+```
+
+发布新版本（参见 [Orca 插件发布文档](https://orca.dev/docs/plugins/publish)）：
+
+1. 同步更新 `orca-plugin.json` 与 `package.json` 中的 `version`；
+2. 运行 `npm run release-check` 确保全量门禁通过；
+3. 提交改动并打语义化版本标签（`orca plugin update` 会优先跟踪最新 `vX.Y.Z` 标签）：
+   ```bash
+   git add -A
+   git commit -m "chore: release v0.2.0"
+   git tag v0.2.0
+   git push origin main --follow-tags
+   ```
+4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。
+
+---
+
+## 目录结构
+
+```text
+orca-plugin.json        插件清单（面板、状态栏、命令、中文设置项、Hook、事件、MCP）
+src/
+  types.ts              零硬编码共享领域类型定义
+  protocol.ts           面板 ↔ Worker 强类型通信契约
+  worker.ts             后台 Worker（定时探测模型与额度、状态文件监听、状态栏、Hook/Event）
+  panel.tsx             Orca 原生组件侧边栏仪表盘
+  panel.check.ts        orca plugin check 场景定义
+  skill-sync.ts         /orca-orch 技能自动同步模块
+  core/                 状态存储、动态模型目录、多池额度探测、抽象路由引擎与单测
+mcp/
+  server.mjs            零依赖 stdio JSON-RPC MCP Server（6 个路由与日志工具）
+  server.test.mjs       MCP 端到端测试
+skills/orca-orch/
+  SKILL.md              /orca-orch 技能定义（运行时联动原生 /orchestration）
+scripts/
+  orca-manage.mjs       一键安装 / 更新 / 本地开发辅助脚本
+  sync-skill.mjs        手动或 Dry-run 同步技能脚本
+  release.mjs           发布门禁与 release-entry 生成脚本
+```
+
+---
+
+## 许可证
 
 本项目采用 **[MIT + NO CLAUDE License (`MITNC-1.0`)](LICENSE)**（上游规范：[`the-shop/mitnc`](https://github.com/the-shop/mitnc)，SPDX：`LicenseRef-MITNC-1.0`）。
 

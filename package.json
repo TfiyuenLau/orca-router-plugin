@@ -1,9 +1,9 @@
 {
   "name": "orch-router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Model-agnostic multi-agent quota router and orchestration dashboard plugin for Orca.",
+  "description": "面向 Orca 的模型无关多 Agent 额度路由与编排仪表盘插件。",
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "validate": "orca plugin validate . --json",
@@ -11,6 +11,9 @@
     "test:plugin": "orca plugin test . --json",
     "test:mcp": "node --test mcp/server.test.mjs",
     "sync-skill": "node scripts/sync-skill.mjs",
+    "orca:install": "node scripts/orca-manage.mjs install",
+    "orca:update": "node scripts/orca-manage.mjs update",
+    "orca:dev": "node scripts/orca-manage.mjs dev",
     "release-check": "node scripts/release.mjs"
   }
 }

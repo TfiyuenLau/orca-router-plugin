@@ -243,7 +243,8 @@ test('loads initial snapshot, handles live stateChanged push, and clears cooldow
   const pushed = makeSnapshot()
   pushed.state.profile = 'quality'
   await view.post('router.stateChanged', pushed)
-  assert.ok(view.find({ type: 'Badge', text: 'quality' }))
+  assert.ok(view.find({ type: 'Badge', text: '质量' }))
+  assert.ok(view.find({ text: /实时模型目录：3 个可用/ }))
 
   assertClean(view)
 })
@@ -305,8 +306,8 @@ test('logs tab renders model, effort, tier, reason, filters by source, and focus
 
   const view = (activeView = await mount(panel, { host }))
   assert.ok(view.find({ text: 'Provider A Flagship' }))
-  assert.ok(view.find({ type: 'Badge', text: 'high' }))
-  assert.ok(view.find({ type: 'Badge', text: 'frontier' }))
+  assert.ok(view.find({ type: 'Badge', text: '思考：高' }))
+  assert.ok(view.find({ type: 'Badge', text: '旗舰' }))
   assert.ok(view.find({ text: 'Provider A Primary 双窗口健康度最优' }))
   assert.ok(view.find({ text: '快速检查配置目录' }))
 
@@ -434,14 +435,14 @@ test('controls tab updates profile, preferred model, excluded models, and syncs 
   assert.deepEqual(setProfileCalls, ['saver'])
 
   // Select preferred model for frontier tier
-  await view.select({ label: 'Frontier · 旗舰攻坚 首选模型' }, 'provider-b::provider-b-workhorse')
+  await view.select({ label: '旗舰攻坚首选模型' }, 'provider-b::provider-b-workhorse')
   assert.deepEqual(setOverrideCalls[0], {
     tier: 'frontier',
     preferredModelKey: 'provider-b::provider-b-workhorse'
   })
 
   // Open frontier blacklist collapsible and toggle exclusion checkbox
-  await view.toggle({ type: 'Collapsible', label: 'frontier 排除模型（黑名单）' })
+  await view.toggle({ type: 'Collapsible', label: '旗舰攻坚 · 排除模型名单' })
   await view.toggle({ type: 'Checkbox', label: 'Provider A Flagship (provider-a)' })
   assert.deepEqual(setOverrideCalls[1], {
     tier: 'frontier',
@@ -452,7 +453,7 @@ test('controls tab updates profile, preferred model, excluded models, and syncs 
   await view.press({ text: '重置所有槽位覆写' })
   assert.equal(clearOverrideCount, 1)
   assert.equal(
-    view.valueOf({ label: 'Frontier · 旗舰攻坚 首选模型' }),
+    view.valueOf({ label: '旗舰攻坚首选模型' }),
     '__auto__'
   )
 

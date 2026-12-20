@@ -2,6 +2,7 @@
 // Bridges Orca's native UI panel, status bar, lifecycle events/hooks, shared state.json,
 // live model/quota probes, and Orca orchestration worker control.
 import { execFile } from 'node:child_process'
+import { promises as fs } from 'node:fs'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { inferPoolId, probeInstalledModels, resolveOrcaCli } from './core/model-catalog.ts'
 import { computeDualWindowHealth, probeAllQuotas } from './core/quota-probe.ts'
@@ -11,6 +12,7 @@ import {
   computeStats,
   exportLogsAsJson,
   exportLogsAsMarkdown,
+  getStateFilePath,
   readState,
   recordLogEntry,
   updateLogEntry,
@@ -31,6 +33,14 @@ import {
 
 const STATUS_BAR_ID = 'orch-router-status'
 const ACTIVE_STATUSES = new Set<RoutingLogStatus>(['dispatched', 'working', 'waiting', 'blocked'])
+const MODEL_REFRESH_INTERVAL_MS = 10 * 60 * 1000
+const STATE_WATCH_INTERVAL_MS = 2500
+
+const PROFILE_LABEL_ZH: Record<RoutingProfile, string> = {
+  balanced: '均衡',
+  quality: '质量',
+  saver: '省额'
+}
 
 interface WorkerSettings {
   defaultProfile: RoutingProfile
@@ -42,10 +52,13 @@ interface WorkerSettings {
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let stateWatchTimer: ReturnType<typeof setInterval> | null = null
 let activeDisposeList: Array<() => void> = []
 let lastError: string | null = null
 let cachedLiveWorkers: ActiveWorkerSummary[] = []
 let isRefreshing = false
+let lastModelProbeAt = 0
+let lastObservedStateMtimeMs = 0
 
 function parseSettings(raw: Record<string, unknown>): WorkerSettings {
   const defaultProfile =
@@ -276,18 +289,18 @@ async function updateStatusBar(orca: OrcaWorkerApi, snapshot: DashboardSnapshot)
   const minPct = pctValues.length > 0 ? Math.min(...pctValues) : null
   const activeCount = snapshot.workers.filter((w) => ACTIVE_STATUSES.has(w.state)).length
 
-  const parts = [`Orch: ${snapshot.state.profile}`]
+  const parts = [`路由：${PROFILE_LABEL_ZH[snapshot.state.profile]}`]
   if (minPct !== null) parts.push(`${minPct}%`)
-  if (activeCount > 0) parts.push(`${activeCount}w`)
+  if (activeCount > 0) parts.push(`${activeCount} 运行中`)
 
   const tone = hasCritical ? 'danger' : hasTight ? 'warning' : activeCount > 0 ? 'accent' : 'neutral'
   const tooltipLines = [
-    `Orch Router (${snapshot.state.profile})`,
+    `Orch Router（${PROFILE_LABEL_ZH[snapshot.state.profile]}模式）`,
     ...pools.map(
       (p) =>
-        `${p.label}: 5h ${p.fiveHour.remainingPct ?? '-'}% / 7d ${p.weekly.remainingPct ?? '-'}% (${p.status})`
+        `${p.label}：5h ${p.fiveHour.remainingPct ?? '未知'}% / 周窗 ${p.weekly.remainingPct ?? '未知'}%（${p.status}）`
     ),
-    `Active workers: ${activeCount}`
+    `活跃子话题：${activeCount} · 实时模型：${snapshot.state.models.filter((m) => m.isWorkerEligible).length}`
   ]
 
   try {
@@ -309,6 +322,12 @@ async function persistAndBroadcast(
   mirrorToStorage = true
 ): Promise<DashboardSnapshot> {
   await writeState(state)
+  try {
+    const stat = await fs.stat(getStateFilePath())
+    lastObservedStateMtimeMs = stat.mtimeMs
+  } catch {
+    // Ignore stat errors on transient files.
+  }
   if (mirrorToStorage) {
     try {
       await orca.storage.set('routerState', state as unknown as Record<string, never>)
@@ -337,7 +356,10 @@ async function refreshTelemetry(
 
   isRefreshing = true
   try {
-    const shouldModels = opts?.probeModels !== false
+    const now = Date.now()
+    const modelsStale =
+      current.models.length === 0 || now - lastModelProbeAt >= MODEL_REFRESH_INTERVAL_MS
+    const shouldModels = opts?.probeModels ?? modelsStale
     const shouldQuotas = opts?.probeQuotas !== false
     const [models, pools] = await Promise.all([
       shouldModels ? probeInstalledModels() : Promise.resolve(current.models),
@@ -345,13 +367,16 @@ async function refreshTelemetry(
         ? probeAllQuotas({ thresholds, cooldowns: current.cooldowns })
         : Promise.resolve(current.pools)
     ])
+    if (shouldModels && models.length > 0) {
+      lastModelProbeAt = Date.now()
+    }
 
     const latest = await readState()
     const next = refreshPoolStatuses(
       {
         ...latest,
-        models: models.length > 0 ? models : latest.models,
-        pools: pools.length > 0 ? pools : latest.pools,
+        models: shouldModels && models.length > 0 ? models : latest.models,
+        pools: shouldQuotas && pools.length > 0 ? pools : latest.pools,
         lastProbeAt: Date.now(),
         updatedAt: Date.now()
       },
@@ -395,11 +420,31 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
 
     if (pollTimer) clearInterval(pollTimer)
+    if (stateWatchTimer) clearInterval(stateWatchTimer)
     if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE !== '1') {
       pollTimer = setInterval(() => {
-        void refreshTelemetry(orca, { probeModels: false, probeQuotas: true })
+        const shouldProbeModels = Date.now() - lastModelProbeAt >= MODEL_REFRESH_INTERVAL_MS
+        void refreshTelemetry(orca, { probeModels: shouldProbeModels, probeQuotas: true })
       }, settings.pollIntervalSec * 1000)
       pollTimer.unref?.()
+
+      stateWatchTimer = setInterval(() => {
+        void (async () => {
+          try {
+            const stat = await fs.stat(getStateFilePath())
+            if (stat.mtimeMs <= lastObservedStateMtimeMs) return
+            lastObservedStateMtimeMs = stat.mtimeMs
+            const currentSettings = await loadSettings(orca)
+            const freshState = refreshPoolStatuses(await readState(), thresholdsOf(currentSettings))
+            const snap = buildSnapshot(freshState)
+            orca.panels.post('router.stateChanged', snap)
+            await updateStatusBar(orca, snap)
+          } catch {
+            // Ignore missing/transient state.json while MCP writes.
+          }
+        })()
+      }, STATE_WATCH_INTERVAL_MS)
+      stateWatchTimer.unref?.()
     }
   })()
 
@@ -561,14 +606,15 @@ export default function activate(orca: OrcaWorkerApi): void {
           // Ignore if desktop window unavailable.
         }
       }
-      return 'Open the "Orch Router" icon in the right sidebar.'
+      return '请在 Orca 右侧边栏点击「Orch Router」图标打开路由仪表盘。'
     })
   )
 
   recordDisposable(
     orca.commands.register('orch-router.refresh', async () => {
       const snap = await refreshTelemetry(orca, { probeModels: true, probeQuotas: true })
-      return `Refreshed ${snap.state.pools.length} pools and ${snap.state.models.length} models.`
+      const eligible = snap.state.models.filter((m) => m.isWorkerEligible).length
+      return `已刷新 ${snap.state.pools.length} 个额度池与 ${eligible} 个实时可用模型。`
     })
   )
 
@@ -682,6 +728,10 @@ export function deactivate(): void {
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null
+  }
+  if (stateWatchTimer) {
+    clearInterval(stateWatchTimer)
+    stateWatchTimer = null
   }
   while (activeDisposeList.length > 0) {
     const fn = activeDisposeList.pop()

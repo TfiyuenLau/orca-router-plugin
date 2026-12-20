@@ -11,7 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { exec } from 'node:child_process'
+import { exec, execFile } from 'node:child_process'
 import readline from 'node:readline'
 
 const SERVER_NAME = 'orch_router'
@@ -335,12 +335,27 @@ function inferPoolId(agent, id = '', label = '') {
   return `${agent}:default`
 }
 
+function runExecFile(file, args, timeoutMs = PROBE_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    try {
+      execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+        if (err && !stdout) return resolve(null)
+        resolve(String(stdout))
+      })
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
 async function probeModels() {
   const cmd = process.env.ORCA_CLI_COMMAND || 'orca'
-  const out = await runCommand(`${cmd} agent models --json`)
+  const out = await runExecFile(cmd, ['agent', 'models', '--json'])
   if (!out) return null
   try {
-    const json = JSON.parse(out.slice(out.indexOf('{')))
+    const startIdx = out.indexOf('{')
+    if (startIdx < 0) return null
+    const json = JSON.parse(out.slice(startIdx))
     const groups = Array.isArray(json.result) ? json.result : Array.isArray(json) ? json : null
     if (!groups) return null
     const models = []
@@ -352,6 +367,7 @@ async function probeModels() {
           .map((e) => (typeof e === 'string' ? e : e && typeof e.value === 'string' ? e.value : null))
           .filter(Boolean)
         const label = typeof m.label === 'string' ? m.label : m.id
+        const isMetaOrchestrator = /orchestrator/i.test(m.id) || /orchestrator/i.test(label)
         const dm = {
           key: `${g.agent}::${m.id}`,
           id: m.id,
@@ -360,7 +376,7 @@ async function probeModels() {
           poolId: inferPoolId(g.agent, m.id, label),
           isDefault: m.isDefault === true,
           efforts,
-          isWorkerEligible: efforts.length > 0
+          isWorkerEligible: !isMetaOrchestrator && efforts.length > 0
         }
         if (typeof m.description === 'string') dm.description = m.description
         if (typeof m.defaultEffort === 'string' && m.defaultEffort) dm.defaultEffort = m.defaultEffort

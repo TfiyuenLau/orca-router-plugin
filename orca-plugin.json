@@ -1,0 +1,157 @@
+{
+  "manifestVersion": 2,
+  "id": "orch-router",
+  "name": "Orch Router",
+  "version": "0.1.0",
+  "description": "Model-agnostic multi-agent quota router, orchestration work log, and native sidebar dashboard for Orca.",
+  "license": "LicenseRef-MITNC-1.0",
+  "repository": "https://github.com/TfiyuenLau/orca-orch",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "orch-router",
+        "title": "Orch Router",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "orch-router-status",
+        "text": "Orch: balanced",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "Orch Router: active routing profile, quota health & workers",
+        "alignment": "right",
+        "command": "orch-router.openPanel"
+      }
+    ],
+    "commands": [
+      {
+        "id": "orch-router.openPanel",
+        "title": "Orch Router: Open Routing Dashboard",
+        "when": "global"
+      },
+      {
+        "id": "orch-router.refresh",
+        "title": "Orch Router: Refresh Models & Quotas",
+        "when": "global"
+      },
+      {
+        "id": "orch-router.syncSkill",
+        "title": "Orch Router: Install / Sync /orca-orch Skill",
+        "when": "global"
+      }
+    ],
+    "settings": [
+      {
+        "key": "defaultProfile",
+        "title": "Default Routing Profile",
+        "description": "Initial routing policy applied when starting Orca.",
+        "type": "string",
+        "default": "balanced",
+        "enum": [
+          "balanced",
+          "quality",
+          "saver"
+        ],
+        "enumLabels": [
+          "Balanced (load-balanced dual-window)",
+          "Quality (prefer frontier & deeper effort)",
+          "Saver (conserve tight quotas)"
+        ]
+      },
+      {
+        "key": "criticalQuotaPct",
+        "title": "Circuit-Breaker Threshold (%)",
+        "description": "Pool remaining percentage at or below which automatic circuit-breaking marks the pool critical.",
+        "type": "integer",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 25
+      },
+      {
+        "key": "tightQuotaPct",
+        "title": "Tight Quota Warning Threshold (%)",
+        "description": "Pool remaining percentage at or below which routing shifts traffic toward healthier pools.",
+        "type": "integer",
+        "default": 25,
+        "minimum": 10,
+        "maximum": 60
+      },
+      {
+        "key": "pollIntervalSec",
+        "title": "Background Refresh Interval (seconds)",
+        "description": "How often the worker refreshes quota pools and active workers in the background.",
+        "type": "integer",
+        "default": 60,
+        "minimum": 15,
+        "maximum": 600
+      },
+      {
+        "key": "captureManualLaunches",
+        "title": "Capture Manual Agent Launches",
+        "description": "Passively record non-/orca-orch agent launches in the routing work log (tagged as manual).",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoSyncSkill",
+        "title": "Auto-Sync /orca-orch Skill on Startup",
+        "description": "Automatically keep ~/.agents/skills/orca-orch/SKILL.md in sync when the plugin activates.",
+        "type": "boolean",
+        "default": true
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "orch_router",
+        "command": "node",
+        "args": [
+          "mcp/server.mjs"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

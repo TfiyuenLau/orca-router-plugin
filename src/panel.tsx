@@ -1,0 +1,1003 @@
+// No build step: Orca strips the types and compiles the JSX when the panel loads.
+import {
+  atom,
+  Badge,
+  Box,
+  Button,
+  Callout,
+  Card,
+  Checkbox,
+  Collapsible,
+  EmptyState,
+  files,
+  Heading,
+  IconButton,
+  KeyValue,
+  plugin,
+  Progress,
+  RadioGroup,
+  read,
+  RelativeTime,
+  Row,
+  Select,
+  set,
+  Skeleton,
+  Stack,
+  Tab,
+  Tabs,
+  Text,
+  type KeyValueItem,
+  type PanelContext,
+  type Tone
+} from 'orca'
+import './protocol.ts'
+import type {
+  AbstractTier,
+  ActiveWorkerSummary,
+  DashboardSnapshot,
+  DiscoveredModel,
+  PoolHealthStatus,
+  QuotaPoolSnapshot,
+  RoutingLogEntry,
+  RoutingLogSource,
+  RoutingLogStatus,
+  RoutingProfile,
+  RoutingStats,
+  SlotOverride,
+  StatsPeriod
+} from './types.ts'
+
+type PanelTab = 'logs' | 'workers' | 'controls' | 'stats'
+
+const AUTO_MODEL_VALUE = '__auto__'
+
+const TIER_META: ReadonlyArray<{
+  tier: AbstractTier
+  title: string
+  description: string
+}> = [
+  {
+    tier: 'frontier',
+    title: 'Frontier · 旗舰攻坚',
+    description: '高复杂度架构设计、跨模块疑难排查与最终审查'
+  },
+  {
+    tier: 'workhorse',
+    title: 'Workhorse · 日常主力',
+    description: '常规功能实现、测试编写、重构与代码审阅'
+  },
+  {
+    tier: 'fast',
+    title: 'Fast · 轻量探索',
+    description: '只读代码检索、文档整理与快速状态核查'
+  }
+]
+
+const PROFILE_OPTIONS = [
+  {
+    value: 'balanced',
+    label: 'balanced · 均衡双窗口',
+    description: '综合 5h 与周窗口剩余额度自动负载均衡'
+  },
+  {
+    value: 'quality',
+    label: 'quality · 质量优先',
+    description: '优先选择旗舰能力池与更深思考强度'
+  },
+  {
+    value: 'saver',
+    label: 'saver · 省额优先',
+    description: '优先避开偏紧额度池，保留高阶容量'
+  }
+] as const
+
+const SOURCE_FILTER_OPTIONS = [
+  { value: 'all', label: '全部来源' },
+  { value: 'orca-orch', label: '编排路由 (orca-orch)' },
+  { value: 'manual', label: '手动捕获 (manual)' }
+] as const
+
+const STATUS_FILTER_OPTIONS = [
+  { value: 'all', label: '全部状态' },
+  { value: 'working', label: '运行中' },
+  { value: 'dispatched', label: '已派发' },
+  { value: 'waiting', label: '等待中' },
+  { value: 'blocked', label: '阻塞' },
+  { value: 'done', label: '已完成' },
+  { value: 'failed', label: '失败' },
+  { value: 'stopped', label: '已停止' }
+] as const
+
+const STATS_PERIOD_OPTIONS = [
+  { value: 'day', label: '近 24 小时' },
+  { value: 'week', label: '近 7 天' },
+  { value: 'all', label: '全部' }
+] as const
+
+const snapshotAtom = atom<DashboardSnapshot | null>(null)
+const loadingAtom = atom<boolean>(true)
+const refreshingAtom = atom<boolean>(false)
+const actionErrorAtom = atom<string | null>(null)
+const noticeAtom = atom<string | null>(null)
+
+const activeTabAtom = atom<PanelTab>('activeTab', 'logs', { persist: 'plugin' })
+const sourceFilterAtom = atom<'all' | RoutingLogSource>('sourceFilter', 'all', { persist: 'plugin' })
+const poolFilterAtom = atom<string>('poolFilter', 'all', { persist: 'plugin' })
+const statusFilterAtom = atom<'all' | RoutingLogStatus>('statusFilter', 'all', {
+  persist: 'plugin'
+})
+const statsPeriodAtom = atom<StatsPeriod>('statsPeriod', 'week', { persist: 'plugin' })
+
+function formatError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message
+  if (typeof err === 'string' && err) return err
+  return '请求失败，请稍后重试'
+}
+
+function formatPct(pct: number | null): string {
+  if (pct === null || Number.isNaN(pct)) return '未知'
+  return `${Math.round(pct)}%`
+}
+
+function formatDuration(ms: number | null): string {
+  if (ms === null || ms < 0) return '—'
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 60) return `${totalSec}s`
+  const min = Math.floor(totalSec / 60)
+  const sec = totalSec % 60
+  if (min < 60) return sec > 0 ? `${min}m ${sec}s` : `${min}m`
+  const hr = Math.floor(min / 60)
+  const remMin = min % 60
+  return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`
+}
+
+function profileTone(profile: RoutingProfile): Tone {
+  if (profile === 'quality') return 'accent'
+  if (profile === 'saver') return 'success'
+  return 'neutral'
+}
+
+function poolStatusTone(status: PoolHealthStatus): Tone {
+  if (status === 'healthy') return 'success'
+  if (status === 'tight') return 'warning'
+  if (status === 'critical' || status === 'cooldown') return 'danger'
+  return 'neutral'
+}
+
+function poolStatusLabel(status: PoolHealthStatus): string {
+  switch (status) {
+    case 'healthy':
+      return '健康'
+    case 'tight':
+      return '偏紧'
+    case 'critical':
+      return '临界'
+    case 'cooldown':
+      return '冷却中'
+    case 'unknown':
+      return '未知'
+  }
+}
+
+function logStatusTone(status: RoutingLogStatus): Tone {
+  switch (status) {
+    case 'working':
+      return 'accent'
+    case 'dispatched':
+      return 'neutral'
+    case 'waiting':
+    case 'blocked':
+      return 'warning'
+    case 'done':
+      return 'success'
+    case 'failed':
+    case 'stopped':
+      return 'danger'
+  }
+}
+
+function logStatusLabel(status: RoutingLogStatus): string {
+  switch (status) {
+    case 'dispatched':
+      return '已派发'
+    case 'working':
+      return '运行中'
+    case 'waiting':
+      return '等待中'
+    case 'blocked':
+      return '阻塞'
+    case 'done':
+      return '已完成'
+    case 'failed':
+      return '失败'
+    case 'stopped':
+      return '已停止'
+  }
+}
+
+function tierTone(tier: AbstractTier | null): Tone {
+  if (tier === 'frontier') return 'accent'
+  if (tier === 'workhorse') return 'success'
+  return 'neutral'
+}
+
+function recordToKeyValueItems(record: Record<string, number>): KeyValueItem[] {
+  const entries = Object.entries(record)
+  if (entries.length === 0) {
+    return [{ label: '暂无记录', value: '—' }]
+  }
+  return entries
+    .sort((a, b) => b[1] - a[1])
+    .map(([key, count]) => ({ label: key, value: count }))
+}
+
+function getStatsForPeriod(snapshot: DashboardSnapshot, period: StatsPeriod): RoutingStats {
+  if (period === 'day') return snapshot.statsDay
+  if (period === 'all') return snapshot.statsAll
+  return snapshot.statsWeek
+}
+
+async function fetchState(signal?: AbortSignal): Promise<void> {
+  try {
+    const next = await plugin.request(
+      'router.getState',
+      undefined,
+      signal ? { signal } : undefined
+    )
+    if (signal?.aborted) return
+    set(snapshotAtom, next)
+    set(actionErrorAtom, null)
+  } catch (err) {
+    if (signal?.aborted) return
+    set(actionErrorAtom, formatError(err))
+  } finally {
+    if (!signal?.aborted) {
+      set(loadingAtom, false)
+    }
+  }
+}
+
+async function handleRefresh(): Promise<void> {
+  set(refreshingAtom, true)
+  set(actionErrorAtom, null)
+  try {
+    const next = await plugin.request('router.refresh', {
+      probeModels: true,
+      probeQuotas: true
+    })
+    set(snapshotAtom, next)
+    set(noticeAtom, '已刷新模型与额度池状态')
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  } finally {
+    set(refreshingAtom, false)
+  }
+}
+
+async function handleClearCooldown(poolId: string): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const next = await plugin.request('router.clearCooldown', { poolId })
+    set(snapshotAtom, next)
+    set(noticeAtom, `已解除 ${poolId} 冷却状态`)
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleClearLogs(): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const source = read(sourceFilterAtom)
+    const next = await plugin.request('router.clearLogs', { source })
+    set(snapshotAtom, next)
+    set(noticeAtom, '已清空路由日志')
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleFocusWorker(
+  terminalId: string | null,
+  workspaceId: string | null
+): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const res = await plugin.request('router.focusWorker', { terminalId, workspaceId })
+    if (!res.focused) {
+      set(actionErrorAtom, res.message ?? '未能定位到目标终端或工作区')
+    } else if (res.message) {
+      set(noticeAtom, res.message)
+    }
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleWorkerAction(
+  dispatchId: string,
+  action: 'keep-open' | 'stop'
+): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const res = await plugin.request('router.workerAction', { dispatchId, action })
+    if (!res.ok) {
+      set(actionErrorAtom, res.message)
+      return
+    }
+    set(noticeAtom, res.message)
+    await fetchState()
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleSetProfile(profile: RoutingProfile): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const next = await plugin.request('router.setProfile', { profile })
+    set(snapshotAtom, next)
+    set(noticeAtom, `路由策略已切换为 ${profile}`)
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleSetPreferredModel(tier: AbstractTier, value: string): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const preferredModelKey = value === AUTO_MODEL_VALUE ? null : value
+    const next = await plugin.request('router.setOverride', { tier, preferredModelKey })
+    set(snapshotAtom, next)
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleToggleExcludedModel(tier: AbstractTier, modelKey: string): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const next = await plugin.request('router.setOverride', {
+      tier,
+      toggleExcludeModelKey: modelKey
+    })
+    set(snapshotAtom, next)
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleClearOverrides(): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const next = await plugin.request('router.clearOverrides', {})
+    set(snapshotAtom, next)
+    set(noticeAtom, '已重置全部抽象槽位覆写')
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleSyncSkill(): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const res = await plugin.request('router.syncSkill')
+    if (!res.ok) {
+      set(actionErrorAtom, res.message)
+      return
+    }
+    set(noticeAtom, res.message)
+    await fetchState()
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+async function handleExport(format: 'json' | 'markdown'): Promise<void> {
+  set(actionErrorAtom, null)
+  try {
+    const period = read(statsPeriodAtom)
+    const exported = await plugin.request('router.exportLogs', { format, period })
+    const saved = await files.saveAs({
+      suggestedName: exported.filename,
+      mimeType: exported.mimeType,
+      data: exported.content
+    })
+    if (saved.status === 'saved') {
+      set(noticeAtom, `已导出 ${exported.filename}`)
+    }
+  } catch (err) {
+    set(actionErrorAtom, formatError(err))
+  }
+}
+
+function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
+  const borderTone =
+    pool.status === 'cooldown' || pool.status === 'critical'
+      ? 'danger'
+      : pool.status === 'tight'
+        ? 'warning'
+        : true
+
+  return (
+    <Box border={borderTone} padding="xs" radius="sm" gap="xs">
+      <Row justify="between" align="center" gap="xs" wrap>
+        <Row gap="xs" align="center">
+          <Text size="xs" weight="semibold">
+            {pool.label}
+          </Text>
+          <Text size="xs" muted>
+            ({pool.source})
+          </Text>
+        </Row>
+        <Row gap="xs" align="center">
+          <Badge tone={poolStatusTone(pool.status)}>{poolStatusLabel(pool.status)}</Badge>
+          {pool.status === 'cooldown' ? (
+            <Button
+              size="xs"
+              variant="outline"
+              tone="danger"
+              onPress={() => void handleClearCooldown(pool.poolId)}
+            >
+              解除冷却
+            </Button>
+          ) : null}
+        </Row>
+      </Row>
+
+      <Row align="center" gap="xs">
+        <Text size="xs" muted>
+          5h
+        </Text>
+        <Box grow>
+          <Progress
+            label={`${pool.label} 5h 额度`}
+            labelHidden
+            value={pool.fiveHour.remainingPct ?? 0}
+          />
+        </Box>
+        <Text size="xs">{formatPct(pool.fiveHour.remainingPct)}</Text>
+      </Row>
+
+      <Row align="center" gap="xs">
+        <Text size="xs" muted>
+          周窗
+        </Text>
+        <Box grow>
+          <Progress
+            label={`${pool.label} 周窗口额度`}
+            labelHidden
+            value={pool.weekly.remainingPct ?? 0}
+          />
+        </Box>
+        <Text size="xs">{formatPct(pool.weekly.remainingPct)}</Text>
+      </Row>
+
+      {pool.note ? (
+        <Text size="xs" muted>
+          {pool.note}
+        </Text>
+      ) : null}
+    </Box>
+  )
+}
+
+function LogItemCard({ entry }: { entry: RoutingLogEntry }) {
+  const canFocus = Boolean(entry.terminalId || entry.workspaceId)
+  return (
+    <Box border padding="sm" radius="sm" gap="xs">
+      <Row justify="between" align="center" gap="xs" wrap>
+        <Text size="sm" weight="semibold">
+          {entry.taskTitle || '未命名任务'}
+        </Text>
+        <Row gap="xs" align="center">
+          <Badge tone={entry.source === 'orca-orch' ? 'accent' : 'neutral'}>{entry.source}</Badge>
+          <Badge tone={logStatusTone(entry.status)}>{logStatusLabel(entry.status)}</Badge>
+        </Row>
+      </Row>
+
+      <Row gap="xs" align="center" wrap>
+        <Text size="xs" weight="medium">
+          {entry.modelLabel || entry.model || '默认'}
+        </Text>
+        <Badge tone="neutral">{entry.resolvedEffort || 'default'}</Badge>
+        <Badge tone={tierTone(entry.tier)}>{entry.tier || '-'}</Badge>
+        <Text size="xs" muted>
+          {entry.agent} · {entry.poolId}
+        </Text>
+      </Row>
+
+      {entry.routingReason ? (
+        <Text size="xs" muted>
+          {entry.routingReason}
+        </Text>
+      ) : null}
+
+      {entry.outcomeNote ? (
+        <Text size="xs" tone={entry.status === 'failed' ? 'danger' : 'neutral'}>
+          {entry.outcomeNote}
+        </Text>
+      ) : null}
+
+      <Row justify="between" align="center" gap="xs" wrap>
+        <Row gap="xs" align="center" wrap>
+          {entry.runId ? (
+            <Text size="xs" muted>
+              run:{entry.runId}
+            </Text>
+          ) : null}
+          {entry.taskId ? (
+            <Text size="xs" muted>
+              task:{entry.taskId}
+            </Text>
+          ) : null}
+          {entry.dispatchId ? (
+            <Text size="xs" muted>
+              dispatch:{entry.dispatchId}
+            </Text>
+          ) : null}
+          <RelativeTime at={entry.createdAt} format="short" muted />
+          {entry.durationMs !== null ? (
+            <Text size="xs" muted>
+              耗时 {formatDuration(entry.durationMs)}
+            </Text>
+          ) : null}
+        </Row>
+        {canFocus ? (
+          <Button
+            size="xs"
+            variant="outline"
+            icon="terminal"
+            onPress={() => void handleFocusWorker(entry.terminalId, entry.workspaceId)}
+          >
+            聚焦
+          </Button>
+        ) : null}
+      </Row>
+    </Box>
+  )
+}
+
+function WorkerItemCard({ worker }: { worker: ActiveWorkerSummary }) {
+  const canFocus = Boolean(worker.terminalId || worker.workspaceId)
+  const canKeepOpen = Boolean(worker.dispatchId && !worker.keepOpen)
+  const canStop = Boolean(
+    worker.dispatchId &&
+      (worker.state === 'working' ||
+        worker.state === 'dispatched' ||
+        worker.state === 'waiting' ||
+        worker.state === 'blocked')
+  )
+
+  return (
+    <Box border padding="sm" radius="sm" gap="xs">
+      <Row justify="between" align="center" gap="xs" wrap>
+        <Text size="sm" weight="semibold">
+          {worker.title}
+        </Text>
+        <Row gap="xs" align="center">
+          {worker.keepOpen ? <Badge tone="accent">保持打开</Badge> : null}
+          <Badge tone={logStatusTone(worker.state)}>{logStatusLabel(worker.state)}</Badge>
+        </Row>
+      </Row>
+
+      <Row gap="xs" align="center" wrap>
+        <Text size="xs" weight="medium">
+          {worker.modelLabel || worker.model || '默认'}
+        </Text>
+        <Badge tone="neutral">{worker.effort || 'default'}</Badge>
+        <Badge tone={tierTone(worker.tier)}>{worker.tier || '-'}</Badge>
+        <Text size="xs" muted>
+          {worker.agent} · {worker.poolId}
+        </Text>
+        <RelativeTime at={worker.startedAt} format="duration" muted />
+      </Row>
+
+      {canFocus || canKeepOpen || canStop ? (
+        <Row gap="xs" align="center" wrap>
+          {canFocus ? (
+            <Button
+              size="xs"
+              variant="outline"
+              icon="terminal"
+              onPress={() => void handleFocusWorker(worker.terminalId, worker.workspaceId)}
+            >
+              聚焦
+            </Button>
+          ) : null}
+          {canKeepOpen ? (
+            <Button
+              size="xs"
+              variant="outline"
+              icon="flag"
+              onPress={() => void handleWorkerAction(worker.dispatchId!, 'keep-open')}
+            >
+              保持打开
+            </Button>
+          ) : null}
+          {canStop ? (
+            <Button
+              size="xs"
+              variant="outline"
+              tone="danger"
+              icon="stop"
+              onPress={() => void handleWorkerAction(worker.dispatchId!, 'stop')}
+            >
+              终止
+            </Button>
+          ) : null}
+        </Row>
+      ) : null}
+    </Box>
+  )
+}
+
+function TierOverrideCard({
+  tier,
+  title,
+  description,
+  override,
+  eligibleModels
+}: {
+  tier: AbstractTier
+  title: string
+  description: string
+  override: SlotOverride
+  eligibleModels: readonly DiscoveredModel[]
+}) {
+  const options: Array<{ value: string; label: string }> = [
+    { value: AUTO_MODEL_VALUE, label: '自动（LLM 实时择优）' },
+    ...eligibleModels.map((m) => ({
+      value: m.key,
+      label: `${m.label} (${m.agent})`
+    }))
+  ]
+
+  if (
+    override.preferredModelKey &&
+    !eligibleModels.some((m) => m.key === override.preferredModelKey)
+  ) {
+    options.push({
+      value: override.preferredModelKey,
+      label: `${override.preferredModelKey} (离线)`
+    })
+  }
+
+  const selectValue = override.preferredModelKey ?? AUTO_MODEL_VALUE
+
+  return (
+    <Card title={title} description={description}>
+      <Stack gap="sm">
+        <Select
+          label={`${title} 首选模型`}
+          value={selectValue}
+          options={options}
+          onChange={(val) => void handleSetPreferredModel(tier, val)}
+        />
+        <Collapsible title={`${tier} 排除模型（黑名单）`}>
+          {eligibleModels.length === 0 ? (
+            <Text size="xs" muted>
+              暂无可用工作模型，请先刷新模型列表。
+            </Text>
+          ) : (
+            <Stack gap="xs">
+              {eligibleModels.map((m) => (
+                <Checkbox
+                  key={m.key}
+                  label={`${m.label} (${m.agent})`}
+                  description={m.poolId}
+                  checked={override.excludedModelKeys.includes(m.key)}
+                  onChange={() => void handleToggleExcludedModel(tier, m.key)}
+                />
+              ))}
+            </Stack>
+          )}
+        </Collapsible>
+      </Stack>
+    </Card>
+  )
+}
+
+function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
+  const sourceFilter = read(sourceFilterAtom)
+  const rawPoolFilter = read(poolFilterAtom)
+  const statusFilter = read(statusFilterAtom)
+
+  const poolIds = new Set<string>()
+  for (const p of snapshot.state.pools) poolIds.add(p.poolId)
+  for (const l of snapshot.state.logs) {
+    if (l.poolId) poolIds.add(l.poolId)
+  }
+
+  const poolOptions = [
+    { value: 'all', label: '全部额度池' },
+    ...Array.from(poolIds)
+      .sort()
+      .map((poolId) => ({ value: poolId, label: poolId }))
+  ]
+
+  const poolFilter = poolOptions.some((o) => o.value === rawPoolFilter) ? rawPoolFilter : 'all'
+
+  const filteredLogs = [...snapshot.state.logs]
+    .filter((entry) => {
+      if (sourceFilter !== 'all' && entry.source !== sourceFilter) return false
+      if (poolFilter !== 'all' && entry.poolId !== poolFilter) return false
+      if (statusFilter !== 'all' && entry.status !== statusFilter) return false
+      return true
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+
+  return (
+    <Stack gap="sm">
+      <Row wrap gap="xs" align="center">
+        <Select
+          label="来源"
+          labelHidden
+          value={sourceFilter}
+          options={SOURCE_FILTER_OPTIONS}
+          onChange={(v) => set(sourceFilterAtom, v as 'all' | RoutingLogSource)}
+        />
+        <Select
+          label="额度池"
+          labelHidden
+          value={poolFilter}
+          options={poolOptions}
+          onChange={(v) => set(poolFilterAtom, v)}
+        />
+        <Select
+          label="状态"
+          labelHidden
+          value={statusFilter}
+          options={STATUS_FILTER_OPTIONS}
+          onChange={(v) => set(statusFilterAtom, v as 'all' | RoutingLogStatus)}
+        />
+        <Button
+          variant="ghost"
+          size="xs"
+          icon="delete"
+          disabled={snapshot.state.logs.length === 0}
+          onPress={handleClearLogs}
+        >
+          清空日志
+        </Button>
+      </Row>
+
+      {filteredLogs.length === 0 ? (
+        <EmptyState
+          icon="layers"
+          title="暂无路由日志"
+          description="通过 /orca-orch 派发子话题或手动启动 Agent 后将在此记录模型与思考强度"
+        />
+      ) : (
+        <Stack gap="xs">
+          {filteredLogs.map((entry) => (
+            <LogItemCard key={entry.id} entry={entry} />
+          ))}
+        </Stack>
+      )}
+    </Stack>
+  )
+}
+
+function WorkersTab({ snapshot }: { snapshot: DashboardSnapshot }) {
+  if (snapshot.workers.length === 0) {
+    return (
+      <EmptyState
+        icon="bot"
+        title="暂无活跃子话题"
+        description="通过 /orca-orch 派发或手动启动的子话题将实时显示在此"
+      />
+    )
+  }
+
+  return (
+    <Stack gap="xs">
+      {snapshot.workers.map((w) => (
+        <WorkerItemCard key={w.key} worker={w} />
+      ))}
+    </Stack>
+  )
+}
+
+function ControlsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
+  const eligibleModels = snapshot.state.models.filter((m) => m.isWorkerEligible)
+
+  return (
+    <Stack gap="sm">
+      <Card title="路由策略" description="设置全局额度调度与思考强度偏置">
+        <RadioGroup
+          label="路由策略档位"
+          value={snapshot.state.profile}
+          options={PROFILE_OPTIONS}
+          onChange={(v) => void handleSetProfile(v as RoutingProfile)}
+        />
+      </Card>
+
+      {TIER_META.map((meta) => (
+        <TierOverrideCard
+          key={meta.tier}
+          tier={meta.tier}
+          title={meta.title}
+          description={meta.description}
+          override={snapshot.state.overrides[meta.tier]}
+          eligibleModels={eligibleModels}
+        />
+      ))}
+
+      <Card title="槽位维护与技能同步" description="管理手动覆写并保持编排 Skill 最新">
+        <Stack gap="sm">
+          <Row gap="xs" wrap>
+            <Button variant="outline" icon="refresh" onPress={handleClearOverrides}>
+              重置所有槽位覆写
+            </Button>
+            <Button variant="solid" tone="accent" icon="upload" onPress={handleSyncSkill}>
+              同步 /orca-orch Skill
+            </Button>
+          </Row>
+          <Row gap="xs" align="center" wrap>
+            <Badge tone={snapshot.skillInstalled ? 'success' : 'warning'}>
+              {snapshot.skillInstalled ? 'Skill 已安装' : 'Skill 未安装'}
+            </Badge>
+            <Text size="xs" muted>
+              {snapshot.skillPath}
+            </Text>
+          </Row>
+        </Stack>
+      </Card>
+    </Stack>
+  )
+}
+
+function StatsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
+  const period = read(statsPeriodAtom)
+  const stats = getStatsForPeriod(snapshot, period)
+
+  const overviewItems: KeyValueItem[] = [
+    { label: '总派发次数', value: stats.totalDispatches },
+    { label: '/orca-orch 编排次数', value: stats.orchestratedCount, tone: 'accent' },
+    { label: '手动捕获次数', value: stats.manualCount },
+    { label: '平均耗时', value: formatDuration(stats.avgDurationMs) }
+  ]
+
+  return (
+    <Stack gap="sm">
+      <Select
+        label="统计周期"
+        value={period}
+        options={STATS_PERIOD_OPTIONS}
+        onChange={(v) => set(statsPeriodAtom, v as StatsPeriod)}
+      />
+
+      <Card title="派发概览">
+        <KeyValue label="派发概览" items={overviewItems} />
+      </Card>
+
+      <Card title="按额度池分布">
+        <KeyValue label="按额度池分布" items={recordToKeyValueItems(stats.byPool)} />
+      </Card>
+
+      <Card title="按抽象档位分布">
+        <KeyValue label="按抽象档位分布" items={recordToKeyValueItems(stats.byTier)} />
+      </Card>
+
+      <Row gap="xs" wrap>
+        <Button variant="outline" icon="download" onPress={() => void handleExport('json')}>
+          导出 JSON
+        </Button>
+        <Button variant="outline" icon="download" onPress={() => void handleExport('markdown')}>
+          导出 Markdown
+        </Button>
+      </Row>
+    </Stack>
+  )
+}
+
+export function setup(ctx: PanelContext): void {
+  ctx.subscriptions.push(
+    plugin.on('router.stateChanged', (snapshot) => {
+      set(snapshotAtom, snapshot)
+      set(loadingAtom, false)
+    })
+  )
+  void fetchState(ctx.signal)
+}
+
+export default function Panel() {
+  const snapshot = read(snapshotAtom)
+  const loading = read(loadingAtom)
+  const refreshing = read(refreshingAtom)
+  const actionError = read(actionErrorAtom)
+  const notice = read(noticeAtom)
+  const activeTab = read(activeTabAtom)
+
+  const errorMessage = actionError || snapshot?.lastError || null
+
+  return (
+    <Stack gap="md">
+      <Row justify="between" align="center" gap="xs" wrap>
+        <Row gap="xs" align="center">
+          <Heading level={2}>Orch Router</Heading>
+          {snapshot ? (
+            <Badge tone={profileTone(snapshot.state.profile)}>{snapshot.state.profile}</Badge>
+          ) : null}
+        </Row>
+        <Row gap="xs" align="center">
+          {snapshot && !snapshot.skillInstalled ? (
+            <Button size="xs" variant="outline" icon="upload" onPress={handleSyncSkill}>
+              同步 Skill
+            </Button>
+          ) : null}
+          <IconButton
+            icon="refresh"
+            label="刷新"
+            disabled={refreshing}
+            onPress={handleRefresh}
+          />
+        </Row>
+      </Row>
+
+      {errorMessage ? (
+        <Callout tone="danger" title="状态异常" icon="error">
+          <Text size="xs">{errorMessage}</Text>
+        </Callout>
+      ) : null}
+
+      {notice ? (
+        <Callout tone="success" title="操作提示" icon="check">
+          <Row justify="between" align="center" gap="xs">
+            <Text size="xs">{notice}</Text>
+            <Button size="xs" variant="ghost" onPress={() => set(noticeAtom, null)}>
+              关闭
+            </Button>
+          </Row>
+        </Callout>
+      ) : null}
+
+      {loading && !snapshot ? (
+        <Stack gap="sm">
+          <Skeleton shape="block" label="正在加载路由面板状态" />
+          <Skeleton shape="text" lines={3} label="正在加载路由日志" />
+        </Stack>
+      ) : !snapshot ? (
+        <EmptyState
+          icon="warning"
+          title="无法连接路由 Worker"
+          description="请点击右上角刷新按钮重试连接"
+        />
+      ) : (
+        <Stack gap="md">
+          {snapshot.state.pools.length === 0 ? (
+            <Text size="xs" muted>
+              暂无额度池遥测数据，点击刷新按钮即可探测模型与窗口容量。
+            </Text>
+          ) : (
+            <Stack gap="xs">
+              {snapshot.state.pools.map((pool) => (
+                <QuotaPoolCard key={pool.poolId} pool={pool} />
+              ))}
+            </Stack>
+          )}
+
+          <Tabs
+            label="功能视图"
+            value={activeTab}
+            onChange={(v) => set(activeTabAtom, v as PanelTab)}
+          >
+            <Tab value="logs" label="路由日志" icon="file-text">
+              <LogsTab snapshot={snapshot} />
+            </Tab>
+            <Tab value="workers" label="活跃子话题" icon="bot">
+              <WorkersTab snapshot={snapshot} />
+            </Tab>
+            <Tab value="controls" label="策略与槽位" icon="settings">
+              <ControlsTab snapshot={snapshot} />
+            </Tab>
+            <Tab value="stats" label="统计与导出" icon="bar-chart-3">
+              <StatsTab snapshot={snapshot} />
+            </Tab>
+          </Tabs>
+        </Stack>
+      )}
+    </Stack>
+  )
+}

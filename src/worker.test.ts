@@ -3,6 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { readState, recordLogEntry, writeState } from './core/state-store.ts'
+import {
+  buildWslSyncScript,
+  getInstalledCliPath,
+  getInstalledSkillPath,
+  parseWslDistroList,
+  syncSkillToUser
+} from './skill-sync.ts'
 import { createInitialRouterState } from './types.ts'
 import * as main from './worker'
 
@@ -135,4 +142,43 @@ test('worker manages profile, overrides, cooldowns, logs, exports, and events', 
 
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
+})
+
+test('skill-sync copies SKILL.md + CLI runner, maintains links, and parses WSL distros', async () => {
+  const fakeHome = await fs.mkdtemp(path.join(os.tmpdir(), 'quota-router-skill-home-'))
+  try {
+    // Pre-create ~/.gemini/config/skills to verify link/junction creation.
+    const geminiSkills = path.join(fakeHome, '.gemini', 'config', 'skills')
+    await fs.mkdir(geminiSkills, { recursive: true })
+
+    const first = syncSkillToUser({ homeDir: fakeHome, syncWsl: false })
+    assert.equal(first.ok, true)
+    assert.equal(first.changed, true)
+    assert.equal(first.skillPath, getInstalledSkillPath(fakeHome))
+    assert.equal(first.cliPath, getInstalledCliPath(fakeHome))
+
+    const skillText = await fs.readFile(first.skillPath, 'utf8')
+    const cliText = await fs.readFile(first.cliPath, 'utf8')
+    assert.ok(skillText.includes('quota-router-cli.mjs'))
+    assert.ok(cliText.includes('--cli'))
+    assert.equal(skillText.includes('\r\n'), false)
+
+    const linkedSkill = await fs.readFile(path.join(geminiSkills, 'quota-router', 'SKILL.md'), 'utf8')
+    assert.equal(linkedSkill, skillText)
+
+    const second = syncSkillToUser({ homeDir: fakeHome, syncWsl: false })
+    assert.equal(second.ok, true)
+    assert.equal(second.changed, false)
+
+    // Verify UTF-16LE parsing and container distro filtering from `wsl.exe -l -q`.
+    const utf16 = Buffer.from('\uFEFFUbuntu-26.04\r\ndocker-desktop\r\ndocker-desktop-data\r\nDebian\r\n', 'utf16le')
+    assert.deepEqual(parseWslDistroList(utf16), ['Ubuntu-26.04', 'Debian'])
+
+    const wslScript = buildWslSyncScript('# skill\r\nline2', '#!/usr/bin/env node\r\nconsole.log(1)\r\n')
+    assert.equal(wslScript.includes('\r\n'), false)
+    assert.ok(wslScript.includes('QUOTA_ROUTER_SYNC|'))
+    assert.ok(wslScript.includes('ln -sfn "../../../.agents/skills/quota-router"'))
+  } finally {
+    await fs.rm(fakeHome, { recursive: true, force: true })
+  }
 })

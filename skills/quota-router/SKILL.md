@@ -6,16 +6,40 @@ description: "Quota-aware, model-agnostic multi-agent orchestration on top of Or
 # /quota-router — live-routed Orca orchestration
 
 `/quota-router` is a thin routing layer over Orca's own `/orchestration`. The Quota Router plugin
-(MCP server `quota_router`) knows which agents, models, efforts and quota pools are live right now;
-**you** (the coordinator LLM) make the final `{agent, model, effort}` choice for every subtask.
-Never rely on remembered model names: they go stale. Only use what the MCP tools return.
+(MCP server `quota_router`, plus a bundled CLI fallback for WSL / non-MCP sessions) knows which
+agents, models, efforts and quota pools are live right now; **you** (the coordinator LLM) make the
+final `{agent, model, effort}` choice for every subtask. Never rely on remembered model names: they
+go stale. Only use what the live `quota_*` tools return.
+
+## Tool Invocation (MCP first, WSL / CLI fallback)
+
+- **Preferred (native host with MCP mounted):** call the `quota_*` MCP tools directly on MCP server
+  `quota_router` (`quota_get_routing_context`, `quota_resolve_effort`, `quota_record_dispatch`,
+  `quota_update_dispatch`, `quota_report_rate_limit`, `quota_get_logs`).
+- **WSL / no-MCP fallback:** in WSL projects (where Orca's remote `orcad` does not mount host
+  plugin MCP servers) or any session where `quota_router` MCP tools are absent, run the bundled
+  zero-dependency CLI right inside this skill directory with the **exact same tool names and JSON
+  arguments**:
+
+```sh
+node "$HOME/.agents/skills/quota-router/scripts/quota-router-cli.mjs" --cli <tool_name> '<json_args>'
+```
+
+Example:
+
+```sh
+node "$HOME/.agents/skills/quota-router/scripts/quota-router-cli.mjs" --cli quota_get_routing_context '{"tier":"workhorse","workload":"backend"}'
+```
+
+(On WSL it automatically shares the Windows host's `~/.quota-router/state.json`, so your Orca
+sidebar panel overrides, live quotas, cooldowns, and routing logs stay synchronized.)
 
 Always follow the five steps below, in order.
 
 ## 1. Load the native Orca orchestration guide first
 
 Resolve the Orca executable as `ORCA`, taking the first that exists:
-`$ORCA_CLI_COMMAND` → `orca-dev` → `orca-ide` → `orca`.
+`$ORCA_CLI_COMMAND` → `orca-dev` → `orca-ide` → `orca` → `$HOME/.orca/cli/bin/orca`.
 
 Then run:
 
@@ -27,18 +51,19 @@ and read it fully. This keeps orchestration behavior version-matched with the us
 All dispatching goes through Orca orchestration workers. **Never** substitute non-Orca subagents,
 helper tools or in-process agents for Orca orchestration workers.
 
-## 2. Fetch live routing context via MCP
+## 2. Fetch live routing context
 
 Break the request into subtasks. For each one choose an abstract:
 
 - `tier`: `frontier` (hardest, deepest reasoning) | `workhorse` (solid default) | `fast` (light, cheap, low latency)
 - `workload`: `backend` | `frontend` | `research` | `refactor` | `review` | `debug` | `docs` | `general`
 
-Call `quota_get_routing_context` (MCP server `quota_router`) with `{ tier, workload }` (optionally
-`requestedEffort`: `light` | `standard` | `deep` | `extreme`; `forceRefresh: true` right after a
-rate-limit report). The reply contains the active `profile`, UI `overrides`, every quota `pool` with
-5h and weekly remaining % plus reset countdowns, `circuitBrokenPools`, ranked `candidates[]` each
-with `eligibleModels[]` (declared `efforts`, `suggestedEffort`, `isPreferredForTier`) and `guidance`.
+Call `quota_get_routing_context` (via MCP `quota_router`, or via the `--cli` fallback above) with
+`{ tier, workload }` (optionally `requestedEffort`: `light` | `standard` | `deep` | `extreme`;
+`forceRefresh: true` right after a rate-limit report). The reply contains the active `profile`, UI
+`overrides`, every quota `pool` with 5h and weekly remaining % plus reset countdowns,
+`circuitBrokenPools`, ranked `candidates[]` each with `eligibleModels[]` (declared `efforts`,
+`suggestedEffort`, `isPreferredForTier`) and `guidance`.
 
 ## 3. Choose `{agent, model, effort}` yourself (model-agnostic)
 
@@ -81,9 +106,9 @@ ORCA orchestration worker-start --environment local --spec-file <file> \
 ## 5. Record telemetry for the Orca UI
 
 - Immediately after each `worker-start` returns its receipt (`runId`, `taskId`, `dispatchId`,
-  `terminalId`), call `quota_record_dispatch` with `taskTitle`, `agent`, `model`, `resolvedEffort`,
-  `tier`, `workload`, `requestedEffort`, the receipt ids, `worktree` and a concise
-  `routingReason` (<= 120 characters, e.g. "healthy dual-window pool, backend affinity").
+  `terminalId`), call `quota_record_dispatch` (via MCP or `--cli`) with `taskTitle`, `agent`,
+  `model`, `resolvedEffort`, `tier`, `workload`, `requestedEffort`, the receipt ids, `worktree` and
+  a concise `routingReason` (<= 120 characters, e.g. "healthy dual-window pool, backend affinity").
 - When Orca wakes you with `worker_done` or `escalation`, call `quota_update_dispatch`
   (`dispatchId` or `terminalId`, `status`: `done` | `failed` | `blocked` | `stopped`, short
   `outcomeNote`).
@@ -94,6 +119,6 @@ ORCA orchestration worker-start --environment local --spec-file <file> \
 ## Quick rules
 
 - Native Orca orchestration workers only; no other subagent mechanism.
-- Routing decisions come from live MCP data, never from memory or hardcoded names.
+- Routing decisions come from live `quota_*` data (MCP or `--cli` fallback), never from memory or hardcoded names.
 - One `quota_get_routing_context` call per planned subtask (tier + workload).
 - Always log every dispatch and its outcome so the Orca panel stays accurate.

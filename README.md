@@ -129,10 +129,20 @@ npm run sync-skill     # 将本地 skills/quota-router/SKILL.md 同步到 ~/.age
 
 协调器将自动：
 1. 调用 `orca skills get orchestration` 获取当前 Orca 版本的原生编排指令；
-2. 通过 `quota_router` MCP 实时获取最新可用模型目录与三池 5h / 周额度；
+2. 通过 `quota_router` MCP（或在 WSL 项目中通过随技能自动同步的零依赖 `--cli` 脚本）实时获取最新可用模型目录与三池 5h / 周额度；
 3. 按抽象档位、双窗口负载均衡、软亲和度与思考强度底线选定最优 `{agent, model, effort}`；
 4. 通过 `orca orchestration worker-start --environment local ...` 并行派发原生子话题；
 5. 自动将每次路由决策、状态流转与 429 熔断同步到 Orca 右侧边栏 **Quota Router** 面板。
+
+### WSL 项目无缝兼容
+
+在 Windows 上使用 Orca 打开 WSL 项目时，Agent 运行在 WSL 的 `orcad` 环境中（不挂载 Windows 宿主插件 MCP，且 `$HOME` 与 Windows 隔离）。本插件已内置三层自动兼容：
+
+1. **自动同步到 WSL 技能目录**：插件激活、升级或执行 `npm run sync-skill` /「同步技能」按钮时，会自动探测本机已安装的 WSL 发行版（自动跳过 Docker/Rancher/Podman 系统发行版），同步写入 `~/.agents/skills/quota-router/SKILL.md` 及独立执行脚本 `~/.agents/skills/quota-router/scripts/quota-router-cli.mjs`，并在 `~/.gemini/config/skills` 或 `~/.claude/skills` 存在时自动维护软链接。
+2. **WSL 无 MCP 兜底通道**：当 WSL 会话中未挂载 `quota_router` MCP 时，`/quota-router` 技能会自动改用 `node ~/.agents/skills/quota-router/scripts/quota-router-cli.mjs --cli <tool_name> '<json_args>'` 调用全部 6 个路由与日志工具。
+3. **自动共享 Windows 宿主的 `state.json`**：在 WSL 内运行时，`quota-router-cli.mjs` / `mcp/server.mjs` 会自动定位 `/mnt/c/Users/<winUser>/.quota-router/state.json`，与 Windows 侧边栏面板实时共享模型排除名单、策略档位、实时额度水位与调度日志。
+
+> 可选：如需在 WSL 侧的 Codex / AGY / Claude 中也以原生 MCP 工具形式挂载，可指向固定路径 `node /home/<user>/.agents/skills/quota-router/scripts/quota-router-cli.mjs`（无外部依赖，插件升级时自动同步更新）。
 
 ---
 
@@ -161,8 +171,8 @@ npm run release-check    # 执行上述全部发布门禁
 3. 提交改动并打**附注（annotated）语义化版本标签**（`orca plugin update` 会自动跟踪最新的 `vX.Y.Z` 标签）：
    ```bash
    git add -A
-   git commit -m "chore: release v0.5.0"
-   git tag -a v0.5.0 -m "Release v0.5.0"
+   git commit -m "chore: release v0.6.0"
+   git tag -a v0.6.0 -m "Release v0.6.0"
    git push origin main --follow-tags
    ```
 4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。

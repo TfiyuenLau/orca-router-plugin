@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "quota-router",
   "name": "Quota Router",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/TfiyuenLau/orca-router-plugin",
@@ -105,7 +105,7 @@
       {
         "key": "autoSyncSkill",
         "title": "启动与更新时自动同步 /quota-router 技能",
-        "description": "插件激活或升级后，自动保持 ~/.agents/skills/quota-router/SKILL.md 为最新版本。",
+        "description": "插件激活或升级后，自动保持 ~/.agents/skills/quota-router/（含 Windows 与已安装 WSL 发行版及独立 CLI 脚本）为最新版本。",
         "type": "boolean",
         "default": true
       }

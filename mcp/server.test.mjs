@@ -2,7 +2,7 @@
 // Uses ONLY synthetic, generic model names — never real model ids.
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -443,4 +443,116 @@ test('quota_get_logs: filters, limit, stats and 500 cap', async () => {
   const st = readState()
   assert.equal(st.logs.length, 500)
   assert.equal(st.logs.at(-1).taskTitle, 'overflow')
+})
+
+function runCliCmd(cliArgs, { env = {}, input } = {}) {
+  return spawnSync(process.execPath, [serverPath, '--cli', ...cliArgs], {
+    env: { ...process.env, QUOTA_ROUTER_DISABLE_LIVE_PROBE: '1', ...env },
+    input,
+    encoding: 'utf8',
+    windowsHide: true
+  })
+}
+
+test('--cli fallback mode supports tools, state-path, JSON args, --stdin, and error exits', () => {
+  seedState()
+  const baseEnv = { QUOTA_ROUTER_DATA_DIR: dataDir }
+
+  const toolsRes = runCliCmd(['tools'], { env: baseEnv })
+  assert.equal(toolsRes.status, 0, toolsRes.stderr)
+  const toolsJson = JSON.parse(toolsRes.stdout)
+  assert.equal(toolsJson.tools.length, 6)
+
+  const ctxRes = runCliCmd(['quota_get_routing_context', JSON.stringify({ tier: 'workhorse', workload: 'backend' })], {
+    env: baseEnv
+  })
+  assert.equal(ctxRes.status, 0, ctxRes.stderr)
+  const ctx = JSON.parse(ctxRes.stdout)
+  assert.equal(ctx.requestedTier, 'workhorse')
+  assert.equal(ctx.preferredPoolId, 'antigravity:gemini')
+
+  const recRes = runCliCmd(['quota_record_dispatch', '--stdin'], {
+    env: baseEnv,
+    input: JSON.stringify({
+      taskTitle: 'WSL CLI dispatch',
+      agent: 'codex',
+      model: 'provider-a-fast',
+      resolvedEffort: 'medium',
+      tier: 'workhorse',
+      workload: 'backend',
+      routingReason: 'cli fallback test',
+      dispatchId: 'cli_disp_1'
+    })
+  })
+  assert.equal(recRes.status, 0, recRes.stderr)
+  const rec = JSON.parse(recRes.stdout)
+  assert.equal(rec.ok, true)
+  assert.equal(rec.entry.dispatchId, 'cli_disp_1')
+
+  const updRes = runCliCmd(['quota_update_dispatch', JSON.stringify({ dispatchId: 'cli_disp_1', status: 'done', outcomeNote: 'ok' })], {
+    env: baseEnv
+  })
+  assert.equal(updRes.status, 0, updRes.stderr)
+  assert.equal(JSON.parse(updRes.stdout).entry.status, 'done')
+
+  const badTool = runCliCmd(['nonexistent_tool'], { env: baseEnv })
+  assert.equal(badTool.status, 1)
+  assert.match(badTool.stderr, /Unknown tool/)
+
+  const badJson = runCliCmd(['quota_get_routing_context', '{bad-json'], { env: baseEnv })
+  assert.equal(badJson.status, 1)
+  assert.match(badJson.stderr, /Invalid JSON/)
+})
+
+test('WSL shared-state discovery resolves Windows host state.json via users root', () => {
+  const mockUsersRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-router-wsl-users-'))
+  try {
+    fs.mkdirSync(path.join(mockUsersRoot, 'Public'), { recursive: true })
+    const winUserQuotaDir = path.join(mockUsersRoot, 'WinAlice', '.quota-router')
+    fs.mkdirSync(winUserQuotaDir, { recursive: true })
+    const seeded = {
+      version: 1,
+      profile: 'saver',
+      overrides: {
+        frontier: { preferredModelKey: null, excludedModelKeys: [] },
+        workhorse: { preferredModelKey: null, excludedModelKeys: [] },
+        fast: { preferredModelKey: null, excludedModelKeys: [] }
+      },
+      pools: [pool('codex:default', 'codex', 88, 77)],
+      models: [model('codex', 'provider-a-fast', 'codex:default', ['low', 'medium', 'high'])],
+      cooldowns: {},
+      logs: [],
+      lastProbeAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    const expectedStatePath = path.join(winUserQuotaDir, 'state.json')
+    fs.writeFileSync(expectedStatePath, JSON.stringify(seeded, null, 2))
+
+    const env = { ...process.env, QUOTA_ROUTER_WSL_USERS_ROOT: mockUsersRoot, QUOTA_ROUTER_DISABLE_LIVE_PROBE: '1' }
+    delete env.QUOTA_ROUTER_DATA_DIR
+    delete env.ORCA_ROUTER_DATA_DIR
+    delete env.ORCH_ROUTER_DATA_DIR
+
+    const spRes = spawnSync(process.execPath, [serverPath, '--cli', 'state-path'], {
+      env,
+      encoding: 'utf8',
+      windowsHide: true
+    })
+    assert.equal(spRes.status, 0, spRes.stderr)
+    const info = JSON.parse(spRes.stdout)
+    assert.equal(info.statePath, expectedStatePath)
+    assert.equal(info.isWsl, true)
+
+    const ctxRes = spawnSync(
+      process.execPath,
+      [serverPath, '--cli', 'quota_get_routing_context', JSON.stringify({ tier: 'fast', workload: 'docs' })],
+      { env, encoding: 'utf8', windowsHide: true }
+    )
+    assert.equal(ctxRes.status, 0, ctxRes.stderr)
+    const ctx = JSON.parse(ctxRes.stdout)
+    assert.equal(ctx.profile, 'saver')
+    assert.equal(ctx.preferredPoolId, 'codex:default')
+  } finally {
+    fs.rmSync(mockUsersRoot, { recursive: true, force: true })
+  }
 })

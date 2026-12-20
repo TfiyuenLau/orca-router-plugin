@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-// quota_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited).
+// quota_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited)
+// and one-shot CLI (`--cli <tool> [json]`) for WSL / non-MCP sessions.
 //
 // Shares persistent state with the Orca plugin worker through
 //   ${QUOTA_ROUTER_DATA_DIR || ~/.quota-router}/state.json
+// (or /mnt/c/Users/<winUser>/.quota-router/state.json automatically inside WSL)
 // using the frozen `RouterState` schema from src/types.ts.
 //
 // This file intentionally contains NO concrete model ids or provider-generation names:
@@ -15,6 +17,7 @@ import { exec, execFile } from 'node:child_process'
 import readline from 'node:readline'
 
 const SERVER_NAME = 'quota_router'
+const FALLBACK_VERSION = '0.6.0'
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const PROBE_CACHE_TTL_MS = 15_000
 const PROBE_TIMEOUT_MS = 10_000
@@ -47,16 +50,99 @@ function envNumber(name, fallback) {
 }
 
 // ---------------------------------------------------------------------------
-// State persistence
+// State persistence (with automatic WSL -> Windows shared-state discovery)
 // ---------------------------------------------------------------------------
 
+const WINDOWS_SYSTEM_USER_DIRS = new Set(['public', 'default', 'default user', 'all users', 'defaultapppool'])
+
+function isWslEnvironment() {
+  if (process.env.QUOTA_ROUTER_WSL_USERS_ROOT) return true
+  if (process.platform !== 'linux') return false
+  if (process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) return true
+  try {
+    return /microsoft/i.test(fs.readFileSync('/proc/version', 'utf8'))
+  } catch {
+    return false
+  }
+}
+
+function getCurrentUsername() {
+  try {
+    return os.userInfo().username || process.env.USER || ''
+  } catch {
+    return process.env.USER || ''
+  }
+}
+
+function listWslWindowsUserDirs() {
+  const usersRoot = process.env.QUOTA_ROUTER_WSL_USERS_ROOT || '/mnt/c/Users'
+  let entries
+  try {
+    entries = fs.readdirSync(usersRoot, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const currentUser = getCurrentUsername().toLowerCase()
+  const dirs = []
+  for (const e of entries) {
+    if (!e.isDirectory() || e.name.startsWith('.')) continue
+    if (WINDOWS_SYSTEM_USER_DIRS.has(e.name.toLowerCase())) continue
+    dirs.push({
+      name: e.name,
+      fullPath: path.join(usersRoot, e.name),
+      isCurrentUser: Boolean(currentUser) && e.name.toLowerCase() === currentUser
+    })
+  }
+  dirs.sort((a, b) => Number(b.isCurrentUser) - Number(a.isCurrentUser) || a.name.localeCompare(b.name))
+  return dirs
+}
+
+function resolveWslWindowsUserDir() {
+  if (!isWslEnvironment()) return null
+  const dirs = listWslWindowsUserDirs()
+  if (dirs.length === 0) return null
+
+  // 1. Prefer a Windows user dir that already has .quota-router/state.json (current user first, else newest mtime).
+  let bestState = null
+  for (const d of dirs) {
+    const candidate = path.join(d.fullPath, '.quota-router', 'state.json')
+    try {
+      const st = fs.statSync(candidate)
+      if (!st.isFile()) continue
+      if (d.isCurrentUser) return d.fullPath
+      if (!bestState || st.mtimeMs > bestState.mtimeMs) bestState = { fullPath: d.fullPath, mtimeMs: st.mtimeMs }
+    } catch {
+      // ignore
+    }
+  }
+  if (bestState) return bestState.fullPath
+
+  // 2. Next prefer an existing .quota-router directory or legacy state file.
+  for (const d of dirs) {
+    for (const rel of ['.quota-router', path.join('.orca-router', 'state.json'), path.join('.orch-router', 'state.json')]) {
+      try {
+        fs.statSync(path.join(d.fullPath, rel))
+        return d.fullPath
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // 3. Fall back to a same-username Windows home dir if present so Windows and WSL share the same state path from first run.
+  const sameUser = dirs.find((d) => d.isCurrentUser)
+  return sameUser ? sameUser.fullPath : null
+}
+
 function dataDir() {
-  return (
+  const explicit =
     process.env.QUOTA_ROUTER_DATA_DIR ||
     process.env.ORCA_ROUTER_DATA_DIR ||
-    process.env.ORCH_ROUTER_DATA_DIR ||
-    path.join(os.homedir(), '.quota-router')
-  )
+    process.env.ORCH_ROUTER_DATA_DIR
+  if (explicit) return explicit
+  const wslWinUser = resolveWslWindowsUserDir()
+  if (wslWinUser) return path.join(wslWinUser, '.quota-router')
+  return path.join(os.homedir(), '.quota-router')
 }
 
 function stateFilePath() {
@@ -126,12 +212,15 @@ function loadState() {
     return normalizeState(JSON.parse(fs.readFileSync(stateFilePath(), 'utf8')))
   } catch {
     if (!process.env.QUOTA_ROUTER_DATA_DIR && !process.env.ORCA_ROUTER_DATA_DIR && !process.env.ORCH_ROUTER_DATA_DIR) {
-      for (const dirName of ['.orca-router', '.orch-router']) {
-        try {
-          const legacy = path.join(os.homedir(), dirName, 'state.json')
-          return normalizeState(JSON.parse(fs.readFileSync(legacy, 'utf8')))
-        } catch {
-          // Ignore if legacy state does not exist.
+      const roots = [...new Set([path.dirname(dataDir()), os.homedir()])]
+      for (const root of roots) {
+        for (const dirName of ['.orca-router', '.orch-router']) {
+          try {
+            const legacy = path.join(root, dirName, 'state.json')
+            return normalizeState(JSON.parse(fs.readFileSync(legacy, 'utf8')))
+          } catch {
+            // Ignore if legacy state does not exist.
+          }
         }
       }
     }
@@ -367,9 +456,21 @@ function runExecFile(file, args, timeoutMs = PROBE_TIMEOUT_MS) {
   })
 }
 
+function resolveOrcaCliCandidates() {
+  const candidates = []
+  if (process.env.ORCA_CLI_COMMAND) candidates.push(process.env.ORCA_CLI_COMMAND)
+  candidates.push('orca')
+  const wslOrca = path.join(os.homedir(), '.orca', 'cli', 'bin', 'orca')
+  if (!candidates.includes(wslOrca)) candidates.push(wslOrca)
+  return candidates
+}
+
 async function probeModels() {
-  const cmd = process.env.ORCA_CLI_COMMAND || 'orca'
-  const out = await runExecFile(cmd, ['agent', 'models', '--json'])
+  let out = null
+  for (const cmd of resolveOrcaCliCandidates()) {
+    out = await runExecFile(cmd, ['agent', 'models', '--json'])
+    if (out && out.includes('{')) break
+  }
   if (!out) return null
   try {
     const startIdx = out.indexOf('{')
@@ -479,8 +580,21 @@ function readTail(file, bytes) {
 }
 
 function probeCodexRateLimits(now) {
-  const root = path.join(os.homedir(), '.codex', 'sessions')
-  for (const file of listNewestJsonl(root, 8)) {
+  const roots = [path.join(os.homedir(), '.codex', 'sessions')]
+  const wslWinUser = resolveWslWindowsUserDir()
+  if (wslWinUser) roots.push(path.join(wslWinUser, '.codex', 'sessions'))
+  const files = []
+  for (const root of [...new Set(roots)]) {
+    for (const file of listNewestJsonl(root, 8)) {
+      try {
+        files.push({ file, mtimeMs: fs.statSync(file).mtimeMs })
+      } catch {
+        // ignore
+      }
+    }
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  for (const { file } of files.slice(0, 8)) {
     let tail
     try { tail = readTail(file, 768 * 1024) } catch { continue }
     const lines = tail.split(/\r?\n/)
@@ -1025,9 +1139,9 @@ async function callTool(name, args) {
 function serverVersion() {
   try {
     const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-    return typeof pkg.version === 'string' ? pkg.version : '0.1.0'
+    return typeof pkg.version === 'string' ? pkg.version : FALLBACK_VERSION
   } catch {
-    return '0.1.0'
+    return FALLBACK_VERSION
   }
 }
 
@@ -1109,7 +1223,99 @@ async function processLine(line) {
   if (res) send(res)
 }
 
+function readAllStdin() {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    process.stdin.setEncoding('utf8')
+    process.stdin.on('data', (chunk) => chunks.push(chunk))
+    process.stdin.on('end', () => resolve(chunks.join('')))
+    process.stdin.on('error', reject)
+  })
+}
+
+async function runCli(cliArgs) {
+  const cmd = cliArgs[0]
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    process.stdout.write(
+      [
+        `quota-router CLI v${serverVersion()} (zero-dependency fallback for WSL / non-MCP sessions)`,
+        '',
+        'Usage:',
+        '  node quota-router-cli.mjs --cli <tool_name> [json_args]',
+        '  node quota-router-cli.mjs --cli <tool_name> --stdin',
+        '  node quota-router-cli.mjs --cli tools',
+        '  node quota-router-cli.mjs --cli state-path',
+        '',
+        `Tools: ${TOOLS.map((t) => t.name).join(', ')}`
+      ].join('\n') + '\n'
+    )
+    return 0
+  }
+
+  if (cmd === 'tools') {
+    process.stdout.write(`${JSON.stringify({ tools: TOOLS.map((t) => ({ name: t.name, description: t.description })) }, null, 2)}\n`)
+    return 0
+  }
+
+  if (cmd === 'state-path') {
+    process.stdout.write(`${JSON.stringify({ statePath: stateFilePath(), dataDir: dataDir(), isWsl: isWslEnvironment() }, null, 2)}\n`)
+    return 0
+  }
+
+  const handler = HANDLERS[cmd]
+  if (!handler) {
+    process.stderr.write(`[${SERVER_NAME}] Unknown tool: ${cmd}\nAvailable tools: ${TOOLS.map((t) => t.name).join(', ')}\n`)
+    return 1
+  }
+
+  let rawJson = ''
+  const rest = cliArgs.slice(1)
+  if (rest[0] === '--stdin' || rest[0] === '-') {
+    rawJson = (await readAllStdin()).trim()
+  } else if (rest.length > 0) {
+    rawJson = rest.join(' ').trim()
+  } else if (!process.stdin.isTTY) {
+    rawJson = (await readAllStdin()).trim()
+  }
+
+  let parsedArgs = {}
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        process.stderr.write(`[${SERVER_NAME}] Tool arguments must be a JSON object.\n`)
+        return 1
+      }
+      parsedArgs = parsed
+    } catch (err) {
+      process.stderr.write(`[${SERVER_NAME}] Invalid JSON arguments: ${err && err.message ? err.message : String(err)}\n`)
+      return 1
+    }
+  }
+
+  try {
+    const result = await handler(parsedArgs)
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    return 0
+  } catch (err) {
+    const msg = err instanceof ToolError ? err.message : `Internal error: ${err && err.message ? err.message : String(err)}`
+    process.stderr.write(`[${SERVER_NAME}] ${msg}\n`)
+    return 1
+  }
+}
+
 function main() {
+  const argv = process.argv.slice(2)
+  if (argv[0] === '--cli') {
+    runCli(argv.slice(1))
+      .then((code) => process.exit(code))
+      .catch((err) => {
+        process.stderr.write(`[${SERVER_NAME}] ${err && err.stack ? err.stack : err}\n`)
+        process.exit(1)
+      })
+    return
+  }
+
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
   // Serialize message handling so state read-modify-write cycles never interleave.
   let chain = Promise.resolve()

@@ -81,7 +81,7 @@ export interface SlotOverride {
 
 export type SlotOverrides = Record<AbstractTier, SlotOverride>
 
-export type RoutingLogSource = 'orca-orch' | 'manual'
+export type RoutingLogSource = 'orch-router' | 'manual'
 
 export type RoutingLogStatus =
   | 'dispatched'

@@ -688,7 +688,7 @@ function computeStats(logs, period, now) {
   return {
     period,
     totalDispatches: rows.length,
-    orchestratedCount: rows.filter((l) => l.source === 'orca-orch').length,
+    orchestratedCount: rows.filter((l) => l.source === 'orch-router' || l.source === 'orca-orch').length,
     manualCount: rows.filter((l) => l.source === 'manual').length,
     byPool: tally((l) => l.poolId),
     byTier: tally((l) => l.tier),
@@ -824,7 +824,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         limit: { type: 'number', description: 'Max entries (default 50, max 500).' },
-        source: { type: 'string', enum: ['orca-orch', 'manual', 'all'], description: 'Default: all.' },
+        source: { type: 'string', enum: ['orch-router', 'manual', 'all'], description: 'Default: all.' },
         period: { type: 'string', enum: ['day', 'week', 'all'], description: 'Default: all.' }
       },
       additionalProperties: false
@@ -887,7 +887,7 @@ const HANDLERS = {
       const m = state.models.find((x) => x.agent === agent && x.id === model)
       const e = {
         id: `orch_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
-        source: 'orca-orch',
+        source: 'orch-router',
         createdAt: now,
         updatedAt: now,
         endedAt: null,
@@ -964,7 +964,7 @@ const HANDLERS = {
   },
 
   async orch_get_logs(args) {
-    const source = oneOf(args, 'source', ['orca-orch', 'manual', 'all'], { fallback: 'all' })
+    const source = oneOf(args, 'source', ['orch-router', 'manual', 'all'], { fallback: 'all' })
     const period = oneOf(args, 'period', ['day', 'week', 'all'], { fallback: 'all' })
     const limit = clamp(typeof args.limit === 'number' && args.limit > 0 ? Math.floor(args.limit) : 50, 1, MAX_LOGS)
     const state = loadState()

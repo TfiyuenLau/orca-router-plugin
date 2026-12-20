@@ -2,10 +2,10 @@
   "manifestVersion": 2,
   "id": "orch-router",
   "name": "Orch Router",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
-  "repository": "https://github.com/TfiyuenLau/orca-orch",
+  "repository": "https://github.com/TfiyuenLau/orca-router-plugin",
   "engines": {
     "orca": ">=1.4.300"
   },
@@ -46,7 +46,7 @@
       },
       {
         "id": "orch-router.syncSkill",
-        "title": "Orch Router：安装或同步 /orca-orch 技能",
+        "title": "Orch Router：安装或同步 /orch-router 技能",
         "when": "global"
       }
     ],
@@ -98,14 +98,14 @@
       {
         "key": "captureManualLaunches",
         "title": "被动捕获手动启动的 Agent",
-        "description": "将非 /orca-orch 发起的 Agent 启动也记录到路由工作日志中（标记为「手动启动」）。",
+        "description": "将非 /orch-router 发起的 Agent 启动也记录到路由工作日志中（标记为「手动启动」）。",
         "type": "boolean",
         "default": true
       },
       {
         "key": "autoSyncSkill",
-        "title": "启动与更新时自动同步 /orca-orch 技能",
-        "description": "插件激活或升级后，自动保持 ~/.agents/skills/orca-orch/SKILL.md 为最新版本。",
+        "title": "启动与更新时自动同步 /orch-router 技能",
+        "description": "插件激活或升级后，自动保持 ~/.agents/skills/orch-router/SKILL.md 为最新版本。",
         "type": "boolean",
         "default": true
       }

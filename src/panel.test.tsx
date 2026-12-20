@@ -99,7 +99,7 @@ function makeSnapshot(overrides: Partial<DashboardSnapshot> = {}): DashboardSnap
       logs: [
         {
           id: 'log-1',
-          source: 'orca-orch',
+          source: 'orch-router',
           createdAt: NOW - 60_000,
           updatedAt: NOW - 10_000,
           endedAt: null,
@@ -176,14 +176,14 @@ function makeSnapshot(overrides: Partial<DashboardSnapshot> = {}): DashboardSnap
         state: 'working',
         startedAt: NOW - 60_000,
         keepOpen: false,
-        source: 'orca-orch'
+        source: 'orch-router'
       }
     ],
     statsDay: buildStats('day', 2),
     statsWeek: buildStats('week', 5),
     statsAll: buildStats('all', 12),
     skillInstalled: true,
-    skillPath: '~/.agents/skills/orca-orch/SKILL.md',
+    skillPath: '~/.agents/skills/orch-router/SKILL.md',
     lastError: null
   }
   return { ...base, ...overrides }
@@ -311,8 +311,8 @@ test('logs tab renders model, effort, tier, reason, filters by source, and focus
   assert.ok(view.find({ text: 'Provider A Primary 双窗口健康度最优' }))
   assert.ok(view.find({ text: '快速检查配置目录' }))
 
-  // Filter by source = orca-orch
-  await view.select({ label: '来源' }, 'orca-orch')
+  // Filter by source = orch-router
+  await view.select({ label: '来源' }, 'orch-router')
   assert.ok(view.find({ text: '实现核心调度路由' }))
   assert.equal(view.find({ text: '快速检查配置目录' }), null)
 
@@ -322,7 +322,7 @@ test('logs tab renders model, effort, tier, reason, filters by source, and focus
 
   // Clear logs
   await view.press({ text: '清空日志' })
-  assert.deepEqual(clearCalls, [{ source: 'orca-orch' }])
+  assert.deepEqual(clearCalls, [{ source: 'orch-router' }])
   assert.ok(view.find({ type: 'EmptyState', label: '暂无路由日志' }))
 
   assertClean(view)
@@ -420,7 +420,7 @@ test('controls tab updates profile, preferred model, excluded models, and syncs 
         current = { ...current, skillInstalled: true }
         return {
           ok: true,
-          skillPath: '~/.agents/skills/orca-orch/SKILL.md',
+          skillPath: '~/.agents/skills/orch-router/SKILL.md',
           message: 'Skill 已同步'
         }
       }
@@ -458,7 +458,7 @@ test('controls tab updates profile, preferred model, excluded models, and syncs 
   )
 
   // Sync skill
-  await view.press({ text: '同步 /orca-orch Skill' })
+  await view.press({ text: '同步 /orch-router 技能' })
   assert.equal(syncCount, 1)
   assert.ok(view.find({ type: 'Badge', text: 'Skill 已安装' }))
 

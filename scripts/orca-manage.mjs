@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const REPO_URL = 'https://github.com/TfiyuenLau/orca-orch.git'
+const REPO_URL = 'https://github.com/TfiyuenLau/orca-router-plugin.git'
 const PLUGIN_KEY = 'tfiyuenlau.orch-router'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -77,7 +77,7 @@ const version = parsed?.result?.version ?? parsed?.result?.plugin?.version ?? 'l
 const commit = parsed?.result?.resolvedCommit?.slice(0, 8) ?? ''
 console.log(`✓ Orch Router ${action} 成功（v${version}${commit ? ` · ${commit}` : ''}）`)
 
-// Always keep ~/.agents/skills/orca-orch/SKILL.md aligned as well.
+// Always keep ~/.agents/skills/orch-router/SKILL.md aligned as well.
 const syncRes = spawnSync(process.execPath, [path.join(root, 'scripts', 'sync-skill.mjs')], {
   cwd: root,
   stdio: 'inherit',

@@ -54,7 +54,7 @@ test('worker manages profile, overrides, cooldowns, logs, exports, and events', 
   seed = recordLogEntry(
     seed,
     {
-      source: 'orca-orch',
+      source: 'orch-router',
       agent: 'codex',
       poolId: 'codex:default',
       model: 'model-alpha',

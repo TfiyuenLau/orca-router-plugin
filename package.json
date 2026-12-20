@@ -1,6 +1,6 @@
 {
   "name": "orch-router",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "面向 Orca 的模型无关多 Agent 额度路由与编排仪表盘插件。",

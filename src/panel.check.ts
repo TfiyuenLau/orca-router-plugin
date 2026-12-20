@@ -35,7 +35,7 @@ const EMPTY_SNAPSHOT: DashboardSnapshot = {
   statsWeek: emptyStats('week'),
   statsAll: emptyStats('all'),
   skillInstalled: false,
-  skillPath: '~/.agents/skills/orca-orch/SKILL.md',
+  skillPath: '~/.agents/skills/orch-router/SKILL.md',
   lastError: null
 }
 
@@ -109,7 +109,7 @@ const ACTIVE_SNAPSHOT: DashboardSnapshot = {
     logs: [
       {
         id: 'log-1',
-        source: 'orca-orch',
+        source: 'orch-router',
         createdAt: NOW - 120_000,
         updatedAt: NOW - 5_000,
         endedAt: null,
@@ -186,7 +186,7 @@ const ACTIVE_SNAPSHOT: DashboardSnapshot = {
       state: 'working',
       startedAt: NOW - 120_000,
       keepOpen: false,
-      source: 'orca-orch'
+      source: 'orch-router'
     }
   ],
   statsDay: {
@@ -223,7 +223,7 @@ const ACTIVE_SNAPSHOT: DashboardSnapshot = {
     avgDurationMs: 120_000
   },
   skillInstalled: true,
-  skillPath: '~/.agents/skills/orca-orch/SKILL.md',
+  skillPath: '~/.agents/skills/orch-router/SKILL.md',
   lastError: null
 }
 

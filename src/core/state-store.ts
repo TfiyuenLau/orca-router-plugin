@@ -59,7 +59,13 @@ function normalizeState(raw: unknown): RouterState {
     pools: Array.isArray(obj.pools) ? obj.pools : [],
     models: Array.isArray(obj.models) ? obj.models : [],
     cooldowns: obj.cooldowns && typeof obj.cooldowns === 'object' ? obj.cooldowns : {},
-    logs: Array.isArray(obj.logs) ? obj.logs.slice(0, MAX_LOG_ENTRIES) : [],
+    logs: Array.isArray(obj.logs)
+      ? obj.logs.slice(0, MAX_LOG_ENTRIES).map((entry) =>
+          entry && (entry as { source?: string }).source === 'orca-orch'
+            ? { ...entry, source: 'orch-router' as RoutingLogSource }
+            : entry
+        )
+      : [],
     lastProbeAt: typeof obj.lastProbeAt === 'number' ? obj.lastProbeAt : null,
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : Date.now()
   }
@@ -128,7 +134,7 @@ export function recordLogEntry(
 ): { state: RouterState; entry: RoutingLogEntry } {
   const entry: RoutingLogEntry = {
     id: `log_${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
-    source: partial.source ?? 'orca-orch',
+    source: partial.source ?? 'orch-router',
     createdAt: partial.createdAt ?? nowMs,
     updatedAt: partial.updatedAt ?? nowMs,
     endedAt: partial.endedAt ?? null,
@@ -250,7 +256,7 @@ export function computeStats(
   let durationCount = 0
 
   for (const entry of scoped) {
-    if (entry.source === 'orca-orch') orchestratedCount++
+    if (entry.source === 'orch-router') orchestratedCount++
     else manualCount++
     increment(byPool, entry.poolId)
     increment(byTier, entry.tier ?? 'unassigned')
@@ -320,7 +326,7 @@ export function exportLogsAsMarkdown(
     `# Orch Router Log Report (${period})`,
     '',
     `- Exported: ${new Date(nowMs).toISOString()}`,
-    `- Total dispatches: **${stats.totalDispatches}** (orca-orch: ${stats.orchestratedCount}, manual: ${stats.manualCount})`,
+    `- Total dispatches: **${stats.totalDispatches}** (orch-router: ${stats.orchestratedCount}, manual: ${stats.manualCount})`,
     `- Average duration: ${formatDuration(stats.avgDurationMs)}`,
     '',
     '| Time | Source | Status | Agent / Pool | Model | Effort | Tier | Task | Duration | Reason |',

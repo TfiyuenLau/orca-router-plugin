@@ -271,7 +271,7 @@ async function pollLiveWorkers(state: RouterState): Promise<ActiveWorkerSummary[
       state: status,
       startedAt: matchedLog?.createdAt ?? Date.now(),
       keepOpen: Boolean(w.keepOpen),
-      source: matchedLog?.source ?? 'orca-orch'
+      source: matchedLog?.source ?? 'orch-router'
     })
   }
   cachedLiveWorkers = results
@@ -399,7 +399,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (d) activeDisposeList.push(() => d.dispose())
   }
 
-  // Sync bundled /orca-orch skill on activation if enabled.
+  // Sync bundled /orch-router skill on activation if enabled.
   void (async () => {
     const settings = await loadSettings(orca)
     if (settings.autoSyncSkill && process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE !== '1') {
@@ -643,12 +643,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!settings.captureManualLaunches) return
         const current = await readState()
         const now = Date.now()
-        // Avoid duplicating an entry already recorded by /orca-orch for this terminal.
+        // Avoid duplicating an entry already recorded by /orch-router for this terminal.
         if (
           event.terminalId &&
           current.logs.some(
             (l) =>
-              l.source === 'orca-orch' &&
+              l.source === 'orch-router' &&
               l.terminalId === event.terminalId &&
               now - l.createdAt < 15_000
           )

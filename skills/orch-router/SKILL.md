@@ -1,11 +1,11 @@
 ---
-name: orca-orch
-description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /orca-orch、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /orca-orch or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
+name: orch-router
+description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /orch-router、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /orch-router or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
 ---
 
-# /orca-orch — live-routed Orca orchestration
+# /orch-router — live-routed Orca orchestration
 
-`/orca-orch` is a thin routing layer over Orca's own `/orchestration`. The Orch Router plugin
+`/orch-router` is a thin routing layer over Orca's own `/orchestration`. The Orch Router plugin
 (MCP server `orch_router`) knows which agents, models, efforts and quota pools are live right now;
 **you** (the coordinator LLM) make the final `{agent, model, effort}` choice for every subtask.
 Never rely on remembered model names: they go stale. Only use what the MCP tools return.

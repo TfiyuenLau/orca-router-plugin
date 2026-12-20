@@ -1,4 +1,4 @@
-// Plugin background worker for orch-router.
+// Plugin background worker for orca-router.
 // Bridges Orca's native UI panel, status bar, lifecycle events/hooks, shared state.json,
 // live model/quota probes, and Orca orchestration worker control.
 import { execFile } from 'node:child_process'
@@ -31,7 +31,7 @@ import {
   type StatsPeriod
 } from './types.ts'
 
-const STATUS_BAR_ID = 'orch-router-status'
+const STATUS_BAR_ID = 'orca-router-status'
 const ACTIVE_STATUSES = new Set<RoutingLogStatus>(['dispatched', 'working', 'waiting', 'blocked'])
 const MODEL_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 const STATE_WATCH_INTERVAL_MS = 2500
@@ -207,8 +207,15 @@ function mapWorkerState(rawState: unknown): RoutingLogStatus {
   return 'dispatched'
 }
 
+function isLiveProbeDisabled(): boolean {
+  return (
+    process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE === '1' ||
+    process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
+  )
+}
+
 function runOrcaJson(args: string[], timeoutMs = 10_000): Promise<unknown | null> {
-  if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1') return Promise.resolve(null)
+  if (isLiveProbeDisabled()) return Promise.resolve(null)
   return new Promise((resolve) => {
     try {
       execFile(
@@ -234,7 +241,7 @@ function runOrcaJson(args: string[], timeoutMs = 10_000): Promise<unknown | null
 }
 
 async function pollLiveWorkers(state: RouterState): Promise<ActiveWorkerSummary[]> {
-  if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1') return cachedLiveWorkers
+  if (isLiveProbeDisabled()) return cachedLiveWorkers
   const raw = await runOrcaJson(['orchestration', 'worker-list', '--environment', 'local', '--json'])
   const obj = raw as { ok?: boolean; result?: { workers?: Array<Record<string, unknown>> } } | null
   if (!obj?.ok || !Array.isArray(obj.result?.workers)) return cachedLiveWorkers
@@ -271,7 +278,7 @@ async function pollLiveWorkers(state: RouterState): Promise<ActiveWorkerSummary[
       state: status,
       startedAt: matchedLog?.createdAt ?? Date.now(),
       keepOpen: Boolean(w.keepOpen),
-      source: matchedLog?.source ?? 'orch-router'
+      source: matchedLog?.source ?? 'orca-router'
     })
   }
   cachedLiveWorkers = results
@@ -295,7 +302,7 @@ async function updateStatusBar(orca: OrcaWorkerApi, snapshot: DashboardSnapshot)
 
   const tone = hasCritical ? 'danger' : hasTight ? 'warning' : activeCount > 0 ? 'accent' : 'neutral'
   const tooltipLines = [
-    `Orch Router（${PROFILE_LABEL_ZH[snapshot.state.profile]}模式）`,
+    `Orca Router（${PROFILE_LABEL_ZH[snapshot.state.profile]}模式）`,
     ...pools.map(
       (p) =>
         `${p.label}：5h ${p.fiveHour.remainingPct ?? '未知'}% / 周窗 ${p.weekly.remainingPct ?? '未知'}%（${p.status}）`
@@ -349,7 +356,7 @@ async function refreshTelemetry(
   const thresholds = thresholdsOf(settings)
   const current = await readState()
 
-  if (isRefreshing || process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1') {
+  if (isRefreshing || isLiveProbeDisabled()) {
     const normalized = refreshPoolStatuses(current, thresholds)
     return buildSnapshot(normalized)
   }
@@ -399,10 +406,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (d) activeDisposeList.push(() => d.dispose())
   }
 
-  // Sync bundled /orch-router skill on activation if enabled.
+  // Sync bundled /orca-router skill on activation if enabled.
   void (async () => {
     const settings = await loadSettings(orca)
-    if (settings.autoSyncSkill && process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE !== '1') {
+    if (settings.autoSyncSkill && !isLiveProbeDisabled()) {
       const result = syncSkillToUser()
       orca.log(result.message)
     }
@@ -415,13 +422,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       await updateStatusBar(orca, buildSnapshot(refreshPoolStatuses(existing, thresholdsOf(settings))))
     }
 
-    if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE !== '1') {
+    if (!isLiveProbeDisabled()) {
       await refreshTelemetry(orca, { probeModels: true, probeQuotas: true })
     }
 
     if (pollTimer) clearInterval(pollTimer)
     if (stateWatchTimer) clearInterval(stateWatchTimer)
-    if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE !== '1') {
+    if (!isLiveProbeDisabled()) {
       pollTimer = setInterval(() => {
         const shouldProbeModels = Date.now() - lastModelProbeAt >= MODEL_REFRESH_INTERVAL_MS
         void refreshTelemetry(orca, { probeModels: shouldProbeModels, probeQuotas: true })
@@ -540,7 +547,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   recordDisposable(
     orca.panels.handle('router.workerAction', async ({ dispatchId, action }) => {
       const subcommand = action === 'keep-open' ? 'worker-keep-open' : 'worker-stop'
-      if (process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1') {
+      if (isLiveProbeDisabled()) {
         return { ok: true, message: `[offline] ${subcommand} ${dispatchId}` }
       }
       const res = await runOrcaJson(
@@ -566,13 +573,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const stamp = new Date().toISOString().slice(0, 10)
       if (format === 'json') {
         return {
-          filename: `orch-router-logs-${period}-${stamp}.json`,
+          filename: `orca-router-logs-${period}-${stamp}.json`,
           mimeType: 'application/json',
           content: exportLogsAsJson(current.logs, period)
         }
       }
       return {
-        filename: `orch-router-logs-${period}-${stamp}.md`,
+        filename: `orca-router-logs-${period}-${stamp}.md`,
         mimeType: 'text/markdown',
         content: exportLogsAsMarkdown(current.logs, period)
       }
@@ -598,7 +605,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // ---- Palette commands ----
   recordDisposable(
-    orca.commands.register('orch-router.openPanel', async () => {
+    orca.commands.register('orca-router.openPanel', async () => {
       if (orca.host.has('commands.run')) {
         try {
           await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
@@ -606,12 +613,12 @@ export default function activate(orca: OrcaWorkerApi): void {
           // Ignore if desktop window unavailable.
         }
       }
-      return '请在 Orca 右侧边栏点击「Orch Router」图标打开路由仪表盘。'
+      return '请在 Orca 右侧边栏点击「Orca Router」图标打开路由仪表盘。'
     })
   )
 
   recordDisposable(
-    orca.commands.register('orch-router.refresh', async () => {
+    orca.commands.register('orca-router.refresh', async () => {
       const snap = await refreshTelemetry(orca, { probeModels: true, probeQuotas: true })
       const eligible = snap.state.models.filter((m) => m.isWorkerEligible).length
       return `已刷新 ${snap.state.pools.length} 个额度池与 ${eligible} 个实时可用模型。`
@@ -619,11 +626,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   recordDisposable(
-    orca.commands.register('orch-router.syncSkill', async () => {
+    orca.commands.register('orca-router.syncSkill', async () => {
       const res = syncSkillToUser()
       if (orca.host.has('notifications.show')) {
         await orca.host.call('notifications.show', {
-          title: 'Orch Router Skill',
+          title: 'Orca Router Skill',
           body: res.message
         }).catch(() => {})
       }
@@ -643,12 +650,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!settings.captureManualLaunches) return
         const current = await readState()
         const now = Date.now()
-        // Avoid duplicating an entry already recorded by /orch-router for this terminal.
+        // Avoid duplicating an entry already recorded by /orca-router for this terminal.
         if (
           event.terminalId &&
           current.logs.some(
             (l) =>
-              l.source === 'orch-router' &&
+              l.source === 'orca-router' &&
               l.terminalId === event.terminalId &&
               now - l.createdAt < 15_000
           )

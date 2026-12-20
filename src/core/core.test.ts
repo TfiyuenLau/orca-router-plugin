@@ -245,7 +245,7 @@ describe('core router-engine', () => {
 
 describe('core state-store', () => {
   test('persists atomically, correlates logs, computes stats, and exports', async () => {
-    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orch-router-test-'))
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orca-router-test-'))
     try {
       let state = createInitialRouterState(1_000_000)
       const rec = recordLogEntry(

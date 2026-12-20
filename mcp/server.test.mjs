@@ -10,7 +10,7 @@ import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const serverPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs')
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-router-test-'))
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-router-test-'))
 const statePath = path.join(dataDir, 'state.json')
 
 let child
@@ -113,7 +113,7 @@ async function callTool(name, args = {}) {
 
 before(async () => {
   child = spawn(process.execPath, [serverPath], {
-    env: { ...process.env, ORCH_ROUTER_DATA_DIR: dataDir, ORCH_ROUTER_DISABLE_LIVE_PROBE: '1' },
+    env: { ...process.env, ORCA_ROUTER_DATA_DIR: dataDir, ORCA_ROUTER_DISABLE_LIVE_PROBE: '1' },
     stdio: ['pipe', 'pipe', 'inherit']
   })
   const rl = readline.createInterface({ input: child.stdout })
@@ -141,7 +141,7 @@ test('initialize, notifications, ping and tools/list', async () => {
     clientInfo: { name: 'test', version: '0' }
   })
   assert.equal(init.result.protocolVersion, '2025-06-18')
-  assert.equal(init.result.serverInfo.name, 'orch_router')
+  assert.equal(init.result.serverInfo.name, 'orca_router')
   assert.ok(init.result.capabilities.tools)
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
   assert.deepEqual((await rpc('ping')).result, {})
@@ -318,7 +318,7 @@ test('record / update dispatch lifecycle with duration and rate-limit cooldown',
   })
   assert.equal(rec.data.ok, true)
   const e = rec.data.entry
-  assert.equal(e.source, 'orch-router')
+  assert.equal(e.source, 'orca-router')
   assert.equal(e.status, 'dispatched')
   assert.equal(e.poolId, 'codex:default')
   assert.equal(e.modelLabel, 'provider-a-fast')
@@ -413,9 +413,9 @@ test('orch_get_logs: filters, limit, stats and 500 cap', async () => {
     ...extra
   })
   const logs = [
-    mk(1, 'orch-router', now - 10 * 24 * 3600_000, { durationMs: 1000 }),
+    mk(1, 'orca-router', now - 10 * 24 * 3600_000, { durationMs: 1000 }),
     mk(2, 'manual', now - 3 * 24 * 3600_000, { durationMs: 3000 }),
-    mk(3, 'orch-router', now - 3600_000, { durationMs: 2000, poolId: 'antigravity:gemini', agent: 'antigravity' }),
+    mk(3, 'orca-router', now - 3600_000, { durationMs: 2000, poolId: 'antigravity:gemini', agent: 'antigravity' }),
     mk(4, 'manual', now - 60_000)
   ]
   seedState({ logs })
@@ -431,7 +431,7 @@ test('orch_get_logs: filters, limit, stats and 500 cap', async () => {
   const week = await callTool('orch_get_logs', { period: 'week' })
   assert.equal(week.data.entries.length, 3)
   assert.equal(week.data.stats.period, 'week')
-  const day = await callTool('orch_get_logs', { period: 'day', source: 'orch-router' })
+  const day = await callTool('orch_get_logs', { period: 'day', source: 'orca-router' })
   assert.deepEqual(day.data.entries.map((l) => l.id), ['log_3'])
   const limited = await callTool('orch_get_logs', { limit: 2 })
   assert.equal(limited.data.entries.length, 2)

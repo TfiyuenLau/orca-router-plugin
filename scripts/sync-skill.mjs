@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copies skills/orch-router/SKILL.md to ~/.agents/skills/orch-router/SKILL.md.
+// Copies skills/orca-router/SKILL.md to ~/.agents/skills/orca-router/SKILL.md.
 // Usage: node scripts/sync-skill.mjs [--dry-run] [--home <dir>]
 // (HOME / USERPROFILE overrides are honored via os.homedir()).
 import fs from 'node:fs'
@@ -13,8 +13,8 @@ const homeIdx = args.indexOf('--home')
 const home = homeIdx >= 0 && args[homeIdx + 1] ? path.resolve(args[homeIdx + 1]) : os.homedir()
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const source = path.join(root, 'skills', 'orch-router', 'SKILL.md')
-const target = path.join(home, '.agents', 'skills', 'orch-router', 'SKILL.md')
+const source = path.join(root, 'skills', 'orca-router', 'SKILL.md')
+const target = path.join(home, '.agents', 'skills', 'orca-router', 'SKILL.md')
 
 let content
 try {

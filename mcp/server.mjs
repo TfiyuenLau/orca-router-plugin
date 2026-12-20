@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// orch_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited).
+// orca_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited).
 //
 // Shares persistent state with the Orca plugin worker through
-//   ${ORCH_ROUTER_DATA_DIR || ~/.orch-router}/state.json
+//   ${ORCA_ROUTER_DATA_DIR || ~/.orca-router}/state.json
 // using the frozen `RouterState` schema from src/types.ts.
 //
 // This file intentionally contains NO concrete model ids or provider-generation names:
@@ -14,7 +14,7 @@ import crypto from 'node:crypto'
 import { exec, execFile } from 'node:child_process'
 import readline from 'node:readline'
 
-const SERVER_NAME = 'orch_router'
+const SERVER_NAME = 'orca_router'
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const PROBE_CACHE_TTL_MS = 15_000
 const PROBE_TIMEOUT_MS = 10_000
@@ -37,8 +37,8 @@ const ABSTRACT_TARGET_RANK = { light: 0, standard: 1, deep: 2, extreme: 3 }
 const SPECIAL_MODE_RANK = 5 // efforts at or above this rank are special modes, never auto-picked
 
 const DEFAULT_THRESHOLDS = {
-  criticalQuotaPct: envNumber('ORCH_ROUTER_CRITICAL_PCT', 5),
-  tightQuotaPct: envNumber('ORCH_ROUTER_TIGHT_PCT', 25)
+  criticalQuotaPct: envNumber('ORCA_ROUTER_CRITICAL_PCT', envNumber('ORCH_ROUTER_CRITICAL_PCT', 5)),
+  tightQuotaPct: envNumber('ORCA_ROUTER_TIGHT_PCT', envNumber('ORCH_ROUTER_TIGHT_PCT', 25))
 }
 
 function envNumber(name, fallback) {
@@ -51,7 +51,7 @@ function envNumber(name, fallback) {
 // ---------------------------------------------------------------------------
 
 function dataDir() {
-  return process.env.ORCH_ROUTER_DATA_DIR || path.join(os.homedir(), '.orch-router')
+  return process.env.ORCA_ROUTER_DATA_DIR || process.env.ORCH_ROUTER_DATA_DIR || path.join(os.homedir(), '.orca-router')
 }
 
 function stateFilePath() {
@@ -106,7 +106,11 @@ function normalizeState(raw) {
     pools: Array.isArray(raw.pools) ? raw.pools.filter((p) => p && typeof p.poolId === 'string') : [],
     models: Array.isArray(raw.models) ? raw.models.filter((m) => m && typeof m.id === 'string' && typeof m.agent === 'string') : [],
     cooldowns,
-    logs: Array.isArray(raw.logs) ? raw.logs.filter((l) => l && typeof l.id === 'string') : [],
+    logs: Array.isArray(raw.logs)
+      ? raw.logs
+          .filter((l) => l && typeof l.id === 'string')
+          .map((l) => (l.source === 'orch-router' || l.source === 'orca-orch' ? { ...l, source: 'orca-router' } : l))
+      : [],
     lastProbeAt: typeof raw.lastProbeAt === 'number' ? raw.lastProbeAt : null,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : base.updatedAt
   }
@@ -116,6 +120,14 @@ function loadState() {
   try {
     return normalizeState(JSON.parse(fs.readFileSync(stateFilePath(), 'utf8')))
   } catch {
+    if (!process.env.ORCA_ROUTER_DATA_DIR && !process.env.ORCH_ROUTER_DATA_DIR) {
+      try {
+        const legacy = path.join(os.homedir(), '.orch-router', 'state.json')
+        return normalizeState(JSON.parse(fs.readFileSync(legacy, 'utf8')))
+      } catch {
+        // Ignore if legacy state does not exist.
+      }
+    }
     return initialState()
   }
 }
@@ -514,7 +526,7 @@ function probeCodexRateLimits(now) {
 const probeState = { lastAttemptMs: 0, inflight: null }
 
 function liveProbeDisabled() {
-  return process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
+  return process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE === '1' || process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
 }
 
 /** Probe live telemetry (cached ~15s) and persist fresh pools/models/lastProbeAt. */
@@ -688,7 +700,7 @@ function computeStats(logs, period, now) {
   return {
     period,
     totalDispatches: rows.length,
-    orchestratedCount: rows.filter((l) => l.source === 'orch-router' || l.source === 'orca-orch').length,
+    orchestratedCount: rows.filter((l) => l.source === 'orca-router' || l.source === 'orch-router' || l.source === 'orca-orch').length,
     manualCount: rows.filter((l) => l.source === 'manual').length,
     byPool: tally((l) => l.poolId),
     byTier: tally((l) => l.tier),
@@ -824,7 +836,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         limit: { type: 'number', description: 'Max entries (default 50, max 500).' },
-        source: { type: 'string', enum: ['orch-router', 'manual', 'all'], description: 'Default: all.' },
+        source: { type: 'string', enum: ['orca-router', 'manual', 'all'], description: 'Default: all.' },
         period: { type: 'string', enum: ['day', 'week', 'all'], description: 'Default: all.' }
       },
       additionalProperties: false
@@ -887,7 +899,7 @@ const HANDLERS = {
       const m = state.models.find((x) => x.agent === agent && x.id === model)
       const e = {
         id: `orch_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
-        source: 'orch-router',
+        source: 'orca-router',
         createdAt: now,
         updatedAt: now,
         endedAt: null,
@@ -964,7 +976,7 @@ const HANDLERS = {
   },
 
   async orch_get_logs(args) {
-    const source = oneOf(args, 'source', ['orch-router', 'manual', 'all'], { fallback: 'all' })
+    const source = oneOf(args, 'source', ['orca-router', 'manual', 'all'], { fallback: 'all' })
     const period = oneOf(args, 'period', ['day', 'week', 'all'], { fallback: 'all' })
     const limit = clamp(typeof args.limit === 'number' && args.limit > 0 ? Math.floor(args.limit) : 50, 1, MAX_LOGS)
     const state = loadState()

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unified Orca plugin install / update / dev-load helper for Orch Router.
+// Unified Orca plugin install / update / dev-load helper for Orca Router.
 // Usage:
 //   node scripts/orca-manage.mjs install [--ref <tag-or-branch>] [--approve <fingerprint>]
 //   node scripts/orca-manage.mjs update  [--approve <fingerprint>]
@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO_URL = 'https://github.com/TfiyuenLau/orca-router-plugin.git'
-const PLUGIN_KEY = 'tfiyuenlau.orch-router'
+const PLUGIN_KEY = 'tfiyuenlau.orca-router'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const orca = process.env.ORCA_CLI_COMMAND || 'orca'
@@ -75,9 +75,9 @@ if (res.status !== 0) {
 
 const version = parsed?.result?.version ?? parsed?.result?.plugin?.version ?? 'latest'
 const commit = parsed?.result?.resolvedCommit?.slice(0, 8) ?? ''
-console.log(`✓ Orch Router ${action} 成功（v${version}${commit ? ` · ${commit}` : ''}）`)
+console.log(`✓ Orca Router ${action} 成功（v${version}${commit ? ` · ${commit}` : ''}）`)
 
-// Always keep ~/.agents/skills/orch-router/SKILL.md aligned as well.
+// Always keep ~/.agents/skills/orca-router/SKILL.md aligned as well.
 const syncRes = spawnSync(process.execPath, [path.join(root, 'scripts', 'sync-skill.mjs')], {
   cwd: root,
   stdio: 'inherit',

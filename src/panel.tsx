@@ -97,7 +97,7 @@ const PROFILE_OPTIONS = [
 
 const SOURCE_FILTER_OPTIONS = [
   { value: 'all', label: '全部来源' },
-  { value: 'orch-router', label: '编排路由' },
+  { value: 'orca-router', label: '编排路由' },
   { value: 'manual', label: '手动启动' }
 ] as const
 
@@ -231,7 +231,7 @@ function profileLabel(profile: RoutingProfile): string {
 }
 
 function sourceLabel(source: RoutingLogSource): string {
-  return source === 'orch-router' ? '编排路由' : '手动启动'
+  return source === 'orca-router' ? '编排路由' : '手动启动'
 }
 
 function tierLabel(tier: AbstractTier | null | string): string {
@@ -579,7 +579,7 @@ function LogItemCard({ entry }: { entry: RoutingLogEntry }) {
           {entry.taskTitle || '未命名任务'}
         </Text>
         <Row gap="xs" align="center">
-          <Badge tone={entry.source === 'orch-router' ? 'accent' : 'neutral'}>
+          <Badge tone={entry.source === 'orca-router' ? 'accent' : 'neutral'}>
             {sourceLabel(entry.source)}
           </Badge>
           <Badge tone={logStatusTone(entry.status)}>{logStatusLabel(entry.status)}</Badge>
@@ -863,7 +863,7 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
         <EmptyState
           icon="layers"
           title="暂无路由日志"
-          description="通过 /orch-router 派发子话题或手动启动 Agent 后将在此记录模型与思考强度"
+          description="通过 /orca-router 派发子话题或手动启动 Agent 后将在此记录模型与思考强度"
         />
       ) : (
         <Stack gap="xs">
@@ -882,7 +882,7 @@ function WorkersTab({ snapshot }: { snapshot: DashboardSnapshot }) {
       <EmptyState
         icon="bot"
         title="暂无活跃子话题"
-        description="通过 /orch-router 派发或手动启动的子话题将实时显示在此"
+        description="通过 /orca-router 派发或手动启动的子话题将实时显示在此"
       />
     )
   }
@@ -928,7 +928,7 @@ function ControlsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
               重置所有槽位覆写
             </Button>
             <Button variant="solid" tone="accent" icon="upload" onPress={handleSyncSkill}>
-              同步 /orch-router 技能
+              同步 /orca-router 技能
             </Button>
           </Row>
           <Row gap="xs" align="center" wrap>
@@ -951,7 +951,7 @@ function StatsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
 
   const overviewItems: KeyValueItem[] = [
     { label: '总派发次数', value: stats.totalDispatches },
-    { label: '/orch-router 编排次数', value: stats.orchestratedCount, tone: 'accent' },
+    { label: '/orca-router 编排次数', value: stats.orchestratedCount, tone: 'accent' },
     { label: '手动捕获次数', value: stats.manualCount },
     { label: '平均耗时', value: formatDuration(stats.avgDurationMs) }
   ]
@@ -1023,7 +1023,7 @@ export default function Panel() {
       <Stack gap="xs">
         <Row justify="between" align="center" gap="xs" wrap>
           <Row gap="xs" align="center">
-            <Heading level={2}>Orch Router</Heading>
+            <Heading level={2}>Orca Router</Heading>
             {snapshot ? (
               <Badge tone={profileTone(snapshot.state.profile)}>
                 {profileLabel(snapshot.state.profile)}

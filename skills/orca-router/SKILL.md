@@ -1,12 +1,12 @@
 ---
-name: orch-router
-description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /orch-router、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /orch-router or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
+name: orca-router
+description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /orca-router、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /orca-router or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
 ---
 
-# /orch-router — live-routed Orca orchestration
+# /orca-router — live-routed Orca orchestration
 
-`/orch-router` is a thin routing layer over Orca's own `/orchestration`. The Orch Router plugin
-(MCP server `orch_router`) knows which agents, models, efforts and quota pools are live right now;
+`/orca-router` is a thin routing layer over Orca's own `/orchestration`. The Orca Router plugin
+(MCP server `orca_router`) knows which agents, models, efforts and quota pools are live right now;
 **you** (the coordinator LLM) make the final `{agent, model, effort}` choice for every subtask.
 Never rely on remembered model names: they go stale. Only use what the MCP tools return.
 
@@ -34,7 +34,7 @@ Break the request into subtasks. For each one choose an abstract:
 - `tier`: `frontier` (hardest, deepest reasoning) | `workhorse` (solid default) | `fast` (light, cheap, low latency)
 - `workload`: `backend` | `frontend` | `research` | `refactor` | `review` | `debug` | `docs` | `general`
 
-Call `orch_get_routing_context` (MCP server `orch_router`) with `{ tier, workload }` (optionally
+Call `orch_get_routing_context` (MCP server `orca_router`) with `{ tier, workload }` (optionally
 `requestedEffort`: `light` | `standard` | `deep` | `extreme`; `forceRefresh: true` right after a
 rate-limit report). The reply contains the active `profile`, UI `overrides`, every quota `pool` with
 5h and weekly remaining % plus reset countdowns, `circuitBrokenPools`, ranked `candidates[]` each

@@ -31,7 +31,7 @@ import {
   type StatsPeriod
 } from './types.ts'
 
-const STATUS_BAR_ID = 'orca-router-status'
+const STATUS_BAR_ID = 'quota-router-status'
 const ACTIVE_STATUSES = new Set<RoutingLogStatus>(['dispatched', 'working', 'waiting', 'blocked'])
 const MODEL_REFRESH_INTERVAL_MS = 10 * 60 * 1000
 const STATE_WATCH_INTERVAL_MS = 2500
@@ -605,7 +605,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   // ---- Palette commands ----
   recordDisposable(
-    orca.commands.register('orca-router.openPanel', async () => {
+    orca.commands.register('quota-router.openPanel', async () => {
       if (orca.host.has('commands.run')) {
         try {
           await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
@@ -618,7 +618,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   recordDisposable(
-    orca.commands.register('orca-router.refresh', async () => {
+    orca.commands.register('quota-router.refresh', async () => {
       const snap = await refreshTelemetry(orca, { probeModels: true, probeQuotas: true })
       const eligible = snap.state.models.filter((m) => m.isWorkerEligible).length
       return `已刷新 ${snap.state.pools.length} 个额度池与 ${eligible} 个实时可用模型。`
@@ -626,7 +626,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   recordDisposable(
-    orca.commands.register('orca-router.syncSkill', async () => {
+    orca.commands.register('quota-router.syncSkill', async () => {
       const res = syncSkillToUser()
       if (orca.host.has('notifications.show')) {
         await orca.host.call('notifications.show', {

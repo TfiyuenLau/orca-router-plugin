@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO_URL = 'https://github.com/TfiyuenLau/orca-router-plugin.git'
-const PLUGIN_KEY = 'tfiyuenlau.orca-router'
+const PLUGIN_KEY = 'tfiyuenlau.quota-router'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const orca = process.env.ORCA_CLI_COMMAND || 'orca'

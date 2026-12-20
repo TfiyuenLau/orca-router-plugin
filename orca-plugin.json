@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
-  "id": "orca-router",
+  "id": "quota-router",
   "name": "Orca Router",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/TfiyuenLau/orca-router-plugin",
@@ -15,7 +15,7 @@
   "contributes": {
     "panels": [
       {
-        "id": "orca-router",
+        "id": "quota-router",
         "title": "Orca Router",
         "icon": "layers",
         "entry": "src/panel.tsx",
@@ -24,28 +24,28 @@
     ],
     "statusBarItems": [
       {
-        "id": "orca-router-status",
+        "id": "quota-router-status",
         "text": "路由：均衡",
         "icon": "layers",
         "tone": "neutral",
         "tooltip": "Orca Router：当前路由策略、额度池水位与活跃子话题",
         "alignment": "right",
-        "command": "orca-router.openPanel"
+        "command": "quota-router.openPanel"
       }
     ],
     "commands": [
       {
-        "id": "orca-router.openPanel",
+        "id": "quota-router.openPanel",
         "title": "Orca Router：打开路由仪表盘",
         "when": "global"
       },
       {
-        "id": "orca-router.refresh",
+        "id": "quota-router.refresh",
         "title": "Orca Router：刷新实时模型列表与额度池",
         "when": "global"
       },
       {
-        "id": "orca-router.syncSkill",
+        "id": "quota-router.syncSkill",
         "title": "Orca Router：安装或同步 /orca-router 技能",
         "when": "global"
       }

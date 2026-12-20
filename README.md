@@ -97,7 +97,7 @@ orca plugin install https://github.com/TfiyuenLau/orca-router-plugin.git --ref m
 **日常更新**（同仓库且未新增权限/命令时，Orca 会自动沿用已有授权，**无需再次审批**；重启后会自动同步最新 `/orca-router` 技能）：
 
 ```bash
-orca plugin update tfiyuenlau.orca-router
+orca plugin update tfiyuenlau.quota-router
 ```
 
 如果你已克隆本仓库到本地，也可以使用内置管理脚本一步完成安装/更新及技能同步：
@@ -161,8 +161,8 @@ npm run release-check    # 执行上述全部发布门禁
 3. 提交改动并打**附注（annotated）语义化版本标签**（`orca plugin update` 会自动跟踪最新的 `vX.Y.Z` 标签）：
    ```bash
    git add -A
-   git commit -m "chore: release v0.4.0"
-   git tag -a v0.4.0 -m "Release v0.4.0"
+   git commit -m "chore: release v0.4.1"
+   git tag -a v0.4.1 -m "Release v0.4.1"
    git push origin main --follow-tags
    ```
 4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。

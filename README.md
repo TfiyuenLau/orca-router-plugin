@@ -81,7 +81,7 @@ Orch Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽�
 
 ### 方式二：通过 Orca CLI 一键安装与更新
 
-**首次安装**（自动锁定最新 `vX.Y.Z` 版本标签；若仓库尚无标签则锁定 `main` 最新提交）：
+**首次安装**（仓库已发布 `vX.Y.Z` 附注标签时自动跟踪最新语义化版本；如需跟踪 `main` 最新提交可加 `--ref main`）：
 
 ```bash
 # 第一步：检查插件权限并获取审批指纹
@@ -89,6 +89,9 @@ orca plugin install https://github.com/TfiyuenLau/orca-orch.git
 
 # 第二步：核对权限清单后带指纹批准安装
 orca plugin install https://github.com/TfiyuenLau/orca-orch.git --approve <fingerprint>
+
+# （可选）直接跟踪 main 分支最新提交：
+orca plugin install https://github.com/TfiyuenLau/orca-orch.git --ref main
 ```
 
 **日常更新**（同仓库且未新增权限/命令时，Orca 会自动沿用已有授权，**无需再次审批**；重启后会自动同步最新 `/orca-orch` 技能）：
@@ -155,11 +158,11 @@ npm run release-check    # 执行上述全部发布门禁
 
 1. 同步更新 `orca-plugin.json` 与 `package.json` 中的 `version`；
 2. 运行 `npm run release-check` 确保全量门禁通过；
-3. 提交改动并打语义化版本标签（`orca plugin update` 会优先跟踪最新 `vX.Y.Z` 标签）：
+3. 提交改动并打**附注（annotated）语义化版本标签**（`orca plugin update` 会自动跟踪最新的 `vX.Y.Z` 标签）：
    ```bash
    git add -A
    git commit -m "chore: release v0.2.0"
-   git tag v0.2.0
+   git tag -a v0.2.0 -m "Release v0.2.0"
    git push origin main --follow-tags
    ```
 4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。

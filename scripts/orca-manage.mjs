@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Unified Orca plugin install / update / dev-load helper for Orch Router.
 // Usage:
-//   node scripts/orca-manage.mjs install [--approve <fingerprint>]
+//   node scripts/orca-manage.mjs install [--ref <tag-or-branch>] [--approve <fingerprint>]
 //   node scripts/orca-manage.mjs update  [--approve <fingerprint>]
 //   node scripts/orca-manage.mjs dev     [--approve <fingerprint>]
 import { spawnSync } from 'node:child_process'
@@ -17,6 +17,8 @@ const args = process.argv.slice(2)
 const action = args[0] || 'install'
 const approveIdx = args.indexOf('--approve')
 const approve = approveIdx >= 0 ? args[approveIdx + 1] : null
+const refIdx = args.indexOf('--ref')
+const ref = refIdx >= 0 ? args[refIdx + 1] : null
 
 function runOrca(orcaArgs) {
   return spawnSync(orca, orcaArgs, {
@@ -34,6 +36,7 @@ function buildOrcaArgs() {
       : action === 'dev'
         ? ['plugin', 'dev', 'load', root, '--json']
         : ['plugin', 'install', REPO_URL, '--json']
+  if (action === 'install' && ref) base.push('--ref', ref)
   if (approve) base.push('--approve', approve)
   return base
 }

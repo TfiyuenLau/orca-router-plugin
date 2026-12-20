@@ -1,4 +1,4 @@
-// Installs the bundled /orca-router skill into the user's ~/.agents/skills directory.
+// Installs the bundled /quota-router skill into the user's ~/.agents/skills directory.
 // Pure Node built-ins; every function is safe to call from the plugin worker (never throws).
 import fs from 'node:fs'
 import os from 'node:os'
@@ -17,7 +17,7 @@ export interface SkillSyncResult {
   message: string
 }
 
-const SKILL_REL = path.join('skills', 'orca-router', 'SKILL.md')
+const SKILL_REL = path.join('skills', 'quota-router', 'SKILL.md')
 
 function defaultPluginRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,7 +30,7 @@ export function getBundledSkillPath(pluginRoot?: string): string {
 
 /** Absolute path where the skill is installed for the current user. */
 export function getInstalledSkillPath(homeDir?: string): string {
-  return path.join(homeDir || os.homedir(), '.agents', 'skills', 'orca-router', 'SKILL.md')
+  return path.join(homeDir || os.homedir(), '.agents', 'skills', 'quota-router', 'SKILL.md')
 }
 
 export function isSkillInstalled(homeDir?: string): boolean {

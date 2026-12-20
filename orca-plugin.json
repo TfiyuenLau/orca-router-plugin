@@ -1,8 +1,8 @@
 {
   "manifestVersion": 2,
   "id": "quota-router",
-  "name": "Orca Router",
-  "version": "0.4.1",
+  "name": "Quota Router",
+  "version": "0.5.0",
   "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/TfiyuenLau/orca-router-plugin",
@@ -16,7 +16,7 @@
     "panels": [
       {
         "id": "quota-router",
-        "title": "Orca Router",
+        "title": "Quota Router",
         "icon": "layers",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -28,7 +28,7 @@
         "text": "路由：均衡",
         "icon": "layers",
         "tone": "neutral",
-        "tooltip": "Orca Router：当前路由策略、额度池水位与活跃子话题",
+        "tooltip": "Quota Router：当前路由策略、额度池水位与活跃子话题",
         "alignment": "right",
         "command": "quota-router.openPanel"
       }
@@ -36,17 +36,17 @@
     "commands": [
       {
         "id": "quota-router.openPanel",
-        "title": "Orca Router：打开路由仪表盘",
+        "title": "Quota Router：打开路由仪表盘",
         "when": "global"
       },
       {
         "id": "quota-router.refresh",
-        "title": "Orca Router：刷新实时模型列表与额度池",
+        "title": "Quota Router：刷新实时模型列表与额度池",
         "when": "global"
       },
       {
         "id": "quota-router.syncSkill",
-        "title": "Orca Router：安装或同步 /orca-router 技能",
+        "title": "Quota Router：安装或同步 /quota-router 技能",
         "when": "global"
       }
     ],
@@ -98,14 +98,14 @@
       {
         "key": "captureManualLaunches",
         "title": "被动捕获手动启动的 Agent",
-        "description": "将非 /orca-router 发起的 Agent 启动也记录到路由工作日志中（标记为「手动启动」）。",
+        "description": "将非 /quota-router 发起的 Agent 启动也记录到路由工作日志中（标记为「手动启动」）。",
         "type": "boolean",
         "default": true
       },
       {
         "key": "autoSyncSkill",
-        "title": "启动与更新时自动同步 /orca-router 技能",
-        "description": "插件激活或升级后，自动保持 ~/.agents/skills/orca-router/SKILL.md 为最新版本。",
+        "title": "启动与更新时自动同步 /quota-router 技能",
+        "description": "插件激活或升级后，自动保持 ~/.agents/skills/quota-router/SKILL.md 为最新版本。",
         "type": "boolean",
         "default": true
       }
@@ -126,7 +126,7 @@
     ],
     "mcpServers": [
       {
-        "name": "orca_router",
+        "name": "quota_router",
         "command": "node",
         "args": [
           "mcp/server.mjs"

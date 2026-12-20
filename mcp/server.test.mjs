@@ -10,7 +10,7 @@ import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 
 const serverPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'server.mjs')
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orca-router-test-'))
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'quota-router-test-'))
 const statePath = path.join(dataDir, 'state.json')
 
 let child
@@ -113,7 +113,7 @@ async function callTool(name, args = {}) {
 
 before(async () => {
   child = spawn(process.execPath, [serverPath], {
-    env: { ...process.env, ORCA_ROUTER_DATA_DIR: dataDir, ORCA_ROUTER_DISABLE_LIVE_PROBE: '1' },
+    env: { ...process.env, QUOTA_ROUTER_DATA_DIR: dataDir, QUOTA_ROUTER_DISABLE_LIVE_PROBE: '1' },
     stdio: ['pipe', 'pipe', 'inherit']
   })
   const rl = readline.createInterface({ input: child.stdout })
@@ -141,19 +141,19 @@ test('initialize, notifications, ping and tools/list', async () => {
     clientInfo: { name: 'test', version: '0' }
   })
   assert.equal(init.result.protocolVersion, '2025-06-18')
-  assert.equal(init.result.serverInfo.name, 'orca_router')
+  assert.equal(init.result.serverInfo.name, 'quota_router')
   assert.ok(init.result.capabilities.tools)
   child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
   assert.deepEqual((await rpc('ping')).result, {})
   const list = await rpc('tools/list')
   const names = list.result.tools.map((t) => t.name).sort()
   assert.deepEqual(names, [
-    'orch_get_logs',
-    'orch_get_routing_context',
-    'orch_record_dispatch',
-    'orch_report_rate_limit',
-    'orch_resolve_effort',
-    'orch_update_dispatch'
+    'quota_get_logs',
+    'quota_get_routing_context',
+    'quota_record_dispatch',
+    'quota_report_rate_limit',
+    'quota_resolve_effort',
+    'quota_update_dispatch'
   ])
   for (const t of list.result.tools) {
     assert.equal(t.inputSchema.type, 'object')
@@ -165,7 +165,7 @@ test('initialize, notifications, ping and tools/list', async () => {
 
 test('routing context: dual-window ranking, circuit breaker, worker eligibility', async () => {
   seedState()
-  const { data, isError } = await callTool('orch_get_routing_context', { tier: 'workhorse', workload: 'backend' })
+  const { data, isError } = await callTool('quota_get_routing_context', { tier: 'workhorse', workload: 'backend' })
   assert.equal(isError, false)
   assert.equal(data.requestedTier, 'workhorse')
   assert.equal(data.effortFloor, 'medium')
@@ -195,7 +195,7 @@ test('routing context: dual-window ranking, circuit breaker, worker eligibility'
   assert.equal(data.thresholds.tightQuotaPct, 25)
 
   // docs workload has no coding floor
-  const docs = await callTool('orch_get_routing_context', { tier: 'fast', workload: 'docs' })
+  const docs = await callTool('quota_get_routing_context', { tier: 'fast', workload: 'docs' })
   assert.equal(docs.data.effortFloor, 'low')
   assert.equal(docs.data.requestedEffort, 'light')
   const m = docs.data.candidates[1].eligibleModels.find((x) => x.id === 'provider-a-fast')
@@ -206,7 +206,7 @@ test('routing context: cooldown breaks a pool; all-broken pools are still return
   const s = seedState()
   s.cooldowns['antigravity:gemini'] = { until: Date.now() + 600_000, reason: 'test' }
   fs.writeFileSync(statePath, JSON.stringify(s))
-  const { data } = await callTool('orch_get_routing_context', { tier: 'frontier', workload: 'frontend' })
+  const { data } = await callTool('quota_get_routing_context', { tier: 'frontier', workload: 'frontend' })
   assert.deepEqual([...data.circuitBrokenPools].sort(), ['antigravity:claude-gpt', 'antigravity:gemini'])
   assert.equal(data.candidates[0].poolId, 'codex:default')
   assert.equal(data.preferredPoolId, 'codex:default')
@@ -222,7 +222,7 @@ test('routing context: overrides (preferred + excluded) and affinity', async () 
   s.overrides.workhorse.excludedModelKeys = ['codex::provider-a-fast']
   fs.writeFileSync(statePath, JSON.stringify(s))
 
-  const f = await callTool('orch_get_routing_context', { tier: 'frontier', workload: 'backend', requestedEffort: 'extreme' })
+  const f = await callTool('quota_get_routing_context', { tier: 'frontier', workload: 'backend', requestedEffort: 'extreme' })
   assert.equal(f.data.overrides.frontier.preferredModelKey, 'codex::provider-a-flagship')
   assert.equal(f.data.preferredPoolId, 'codex:default')
   const codex = f.data.candidates.find((c) => c.poolId === 'codex:default')
@@ -232,31 +232,31 @@ test('routing context: overrides (preferred + excluded) and affinity', async () 
   assert.equal(codex.eligibleModels[1].isPreferredForTier, false)
   assert.ok(codex.affinityBonus > 0, 'reasoning workload gets codex-oriented affinity')
 
-  const w = await callTool('orch_get_routing_context', { tier: 'workhorse', workload: 'research' })
+  const w = await callTool('quota_get_routing_context', { tier: 'workhorse', workload: 'research' })
   const all = w.data.candidates.flatMap((c) => c.eligibleModels.map((m) => m.key))
   assert.ok(!all.includes('codex::provider-a-fast'))
   assert.ok(all.includes('codex::provider-a-flagship'))
   const gem = w.data.candidates.find((c) => c.poolId === 'antigravity:gemini')
   assert.ok(gem.affinityBonus > 0, 'research workload gets broad-context affinity')
 
-  const bad = await callTool('orch_get_routing_context', { tier: 'nonsense' })
+  const bad = await callTool('quota_get_routing_context', { tier: 'nonsense' })
   assert.equal(bad.isError, true)
 })
 
 test('routing context: corrupt or missing state degrades gracefully', async () => {
   fs.writeFileSync(statePath, '{ this is not json')
-  const a = await callTool('orch_get_routing_context', { tier: 'fast' })
+  const a = await callTool('quota_get_routing_context', { tier: 'fast' })
   assert.equal(a.isError, false)
   assert.deepEqual(a.data.candidates, [])
   fs.rmSync(statePath)
-  const b = await callTool('orch_get_routing_context', { tier: 'fast', forceRefresh: true })
+  const b = await callTool('quota_get_routing_context', { tier: 'fast', forceRefresh: true })
   assert.equal(b.isError, false)
   assert.equal(b.data.profile, 'balanced')
 })
 
-test('orch_resolve_effort: floor and clamping', async () => {
+test('quota_resolve_effort: floor and clamping', async () => {
   seedState()
-  const floor = await callTool('orch_resolve_effort', {
+  const floor = await callTool('quota_resolve_effort', {
     agent: 'codex',
     model: 'provider-a-flagship',
     requestedEffort: 'light',
@@ -267,7 +267,7 @@ test('orch_resolve_effort: floor and clamping', async () => {
   assert.deepEqual(floor.data.supportedEfforts, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(floor.data.requestedEffort, 'light')
 
-  const docs = await callTool('orch_resolve_effort', {
+  const docs = await callTool('quota_resolve_effort', {
     agent: 'codex',
     model: 'provider-a-flagship',
     requestedEffort: 'light',
@@ -276,7 +276,7 @@ test('orch_resolve_effort: floor and clamping', async () => {
   assert.equal(docs.data.resolvedEffort, 'low')
   assert.equal(docs.data.floorApplied, false)
 
-  const clamp = await callTool('orch_resolve_effort', {
+  const clamp = await callTool('quota_resolve_effort', {
     agent: 'codex',
     model: 'provider-a-fast',
     requestedEffort: 'extreme',
@@ -285,23 +285,23 @@ test('orch_resolve_effort: floor and clamping', async () => {
   assert.equal(clamp.data.resolvedEffort, 'high')
   assert.ok(clamp.data.supportedEfforts.includes(clamp.data.resolvedEffort))
 
-  const deep = await callTool('orch_resolve_effort', { agent: 'antigravity', model: 'provider-b-pro', requestedEffort: 'deep', workload: 'debug' })
+  const deep = await callTool('quota_resolve_effort', { agent: 'antigravity', model: 'provider-b-pro', requestedEffort: 'deep', workload: 'debug' })
   assert.equal(deep.data.resolvedEffort, 'high')
-  const extreme = await callTool('orch_resolve_effort', { agent: 'antigravity', model: 'provider-b-pro', requestedEffort: 'extreme', workload: 'debug' })
+  const extreme = await callTool('quota_resolve_effort', { agent: 'antigravity', model: 'provider-b-pro', requestedEffort: 'extreme', workload: 'debug' })
   assert.equal(extreme.data.resolvedEffort, 'xhigh')
 
-  const unknown = await callTool('orch_resolve_effort', { agent: 'codex', model: 'does-not-exist' })
+  const unknown = await callTool('quota_resolve_effort', { agent: 'codex', model: 'does-not-exist' })
   assert.equal(unknown.isError, true)
 
   const s = seedState({ profile: 'saver' })
   fs.writeFileSync(statePath, JSON.stringify(s))
-  const saver = await callTool('orch_resolve_effort', { agent: 'codex', model: 'provider-a-flagship', requestedEffort: 'light', workload: 'backend' })
+  const saver = await callTool('quota_resolve_effort', { agent: 'codex', model: 'provider-a-flagship', requestedEffort: 'light', workload: 'backend' })
   assert.equal(saver.data.resolvedEffort, 'low')
 })
 
 test('record / update dispatch lifecycle with duration and rate-limit cooldown', async () => {
   seedState()
-  const rec = await callTool('orch_record_dispatch', {
+  const rec = await callTool('quota_record_dispatch', {
     taskTitle: 'Implement thing',
     agent: 'codex',
     model: 'provider-a-fast',
@@ -318,7 +318,7 @@ test('record / update dispatch lifecycle with duration and rate-limit cooldown',
   })
   assert.equal(rec.data.ok, true)
   const e = rec.data.entry
-  assert.equal(e.source, 'orca-router')
+  assert.equal(e.source, 'quota-router')
   assert.equal(e.status, 'dispatched')
   assert.equal(e.poolId, 'codex:default')
   assert.equal(e.modelLabel, 'provider-a-fast')
@@ -326,26 +326,26 @@ test('record / update dispatch lifecycle with duration and rate-limit cooldown',
   assert.equal(e.endedAt, null)
   assert.equal(readState().logs.length, 1)
 
-  const working = await callTool('orch_update_dispatch', { dispatchId: 'ctx_1', status: 'working' })
+  const working = await callTool('quota_update_dispatch', { dispatchId: 'ctx_1', status: 'working' })
   assert.equal(working.data.entry.status, 'working')
   assert.equal(working.data.entry.endedAt, null)
 
   await new Promise((r) => setTimeout(r, 25))
-  const done = await callTool('orch_update_dispatch', { id: e.id, status: 'done', outcomeNote: 'all good' })
+  const done = await callTool('quota_update_dispatch', { id: e.id, status: 'done', outcomeNote: 'all good' })
   assert.equal(done.data.entry.status, 'done')
   assert.equal(done.data.entry.outcomeNote, 'all good')
   assert.ok(done.data.entry.endedAt >= e.createdAt)
   assert.ok(done.data.entry.durationMs >= 20)
   assert.deepEqual(readState().cooldowns, {})
 
-  const rec2 = await callTool('orch_record_dispatch', {
+  const rec2 = await callTool('quota_record_dispatch', {
     taskTitle: 'Second',
     agent: 'antigravity',
     model: 'provider-b-pro',
     routingReason: 'research',
     terminalId: 'term_2'
   })
-  const limited = await callTool('orch_update_dispatch', {
+  const limited = await callTool('quota_update_dispatch', {
     terminalId: 'term_2',
     status: 'failed',
     outcomeNote: '429 quota exhausted',
@@ -361,27 +361,27 @@ test('record / update dispatch lifecycle with duration and rate-limit cooldown',
   assert.ok(mins > 28 && mins <= 30)
   assert.equal(st.pools.find((p) => p.poolId === 'antigravity:gemini').status, 'cooldown')
 
-  const missing = await callTool('orch_update_dispatch', { id: 'nope', status: 'done' })
+  const missing = await callTool('quota_update_dispatch', { id: 'nope', status: 'done' })
   assert.equal(missing.isError, true)
-  const noKey = await callTool('orch_update_dispatch', { status: 'done' })
+  const noKey = await callTool('quota_update_dispatch', { status: 'done' })
   assert.equal(noKey.isError, true)
-  const invalid = await callTool('orch_record_dispatch', { taskTitle: 'x', agent: 'codex' })
+  const invalid = await callTool('quota_record_dispatch', { taskTitle: 'x', agent: 'codex' })
   assert.equal(invalid.isError, true)
 })
 
-test('orch_report_rate_limit diverts routing (default 15 minutes)', async () => {
+test('quota_report_rate_limit diverts routing (default 15 minutes)', async () => {
   seedState()
-  const r = await callTool('orch_report_rate_limit', { poolId: 'antigravity:gemini', reason: 'HTTP 429' })
+  const r = await callTool('quota_report_rate_limit', { poolId: 'antigravity:gemini', reason: 'HTTP 429' })
   assert.equal(r.data.ok, true)
   const mins = (r.data.cooldownUntil - Date.now()) / 60_000
   assert.ok(mins > 14 && mins <= 15)
   assert.equal(readState().cooldowns['antigravity:gemini'].reason, 'HTTP 429')
-  const ctx = await callTool('orch_get_routing_context', { tier: 'workhorse', workload: 'frontend' })
+  const ctx = await callTool('quota_get_routing_context', { tier: 'workhorse', workload: 'frontend' })
   assert.ok(ctx.data.circuitBrokenPools.includes('antigravity:gemini'))
   assert.notEqual(ctx.data.candidates[0].poolId, 'antigravity:gemini')
 })
 
-test('orch_get_logs: filters, limit, stats and 500 cap', async () => {
+test('quota_get_logs: filters, limit, stats and 500 cap', async () => {
   const now = Date.now()
   const mk = (i, source, createdAt, extra = {}) => ({
     id: `log_${i}`,
@@ -413,14 +413,14 @@ test('orch_get_logs: filters, limit, stats and 500 cap', async () => {
     ...extra
   })
   const logs = [
-    mk(1, 'orca-router', now - 10 * 24 * 3600_000, { durationMs: 1000 }),
+    mk(1, 'quota-router', now - 10 * 24 * 3600_000, { durationMs: 1000 }),
     mk(2, 'manual', now - 3 * 24 * 3600_000, { durationMs: 3000 }),
-    mk(3, 'orca-router', now - 3600_000, { durationMs: 2000, poolId: 'antigravity:gemini', agent: 'antigravity' }),
+    mk(3, 'quota-router', now - 3600_000, { durationMs: 2000, poolId: 'antigravity:gemini', agent: 'antigravity' }),
     mk(4, 'manual', now - 60_000)
   ]
   seedState({ logs })
 
-  const all = await callTool('orch_get_logs', {})
+  const all = await callTool('quota_get_logs', {})
   assert.deepEqual(all.data.entries.map((l) => l.id), ['log_4', 'log_3', 'log_2', 'log_1'])
   assert.equal(all.data.stats.totalDispatches, 4)
   assert.equal(all.data.stats.orchestratedCount, 2)
@@ -428,18 +428,18 @@ test('orch_get_logs: filters, limit, stats and 500 cap', async () => {
   assert.equal(all.data.stats.avgDurationMs, 2000)
   assert.equal(all.data.stats.byPool['codex:default'], 3)
 
-  const week = await callTool('orch_get_logs', { period: 'week' })
+  const week = await callTool('quota_get_logs', { period: 'week' })
   assert.equal(week.data.entries.length, 3)
   assert.equal(week.data.stats.period, 'week')
-  const day = await callTool('orch_get_logs', { period: 'day', source: 'orca-router' })
+  const day = await callTool('quota_get_logs', { period: 'day', source: 'quota-router' })
   assert.deepEqual(day.data.entries.map((l) => l.id), ['log_3'])
-  const limited = await callTool('orch_get_logs', { limit: 2 })
+  const limited = await callTool('quota_get_logs', { limit: 2 })
   assert.equal(limited.data.entries.length, 2)
   assert.equal(limited.data.total, 4)
 
   // cap at 500 entries
   seedState({ logs: Array.from({ length: 500 }, (_, i) => mk(100 + i, 'manual', now - i)) })
-  await callTool('orch_record_dispatch', { taskTitle: 'overflow', agent: 'codex', model: 'provider-a-fast', routingReason: 'cap' })
+  await callTool('quota_record_dispatch', { taskTitle: 'overflow', agent: 'codex', model: 'provider-a-fast', routingReason: 'cap' })
   const st = readState()
   assert.equal(st.logs.length, 500)
   assert.equal(st.logs.at(-1).taskTitle, 'overflow')

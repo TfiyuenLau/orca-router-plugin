@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// orca_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited).
+// quota_router — zero-dependency stdio MCP server (JSON-RPC 2.0, newline-delimited).
 //
 // Shares persistent state with the Orca plugin worker through
-//   ${ORCA_ROUTER_DATA_DIR || ~/.orca-router}/state.json
+//   ${QUOTA_ROUTER_DATA_DIR || ~/.quota-router}/state.json
 // using the frozen `RouterState` schema from src/types.ts.
 //
 // This file intentionally contains NO concrete model ids or provider-generation names:
@@ -14,7 +14,7 @@ import crypto from 'node:crypto'
 import { exec, execFile } from 'node:child_process'
 import readline from 'node:readline'
 
-const SERVER_NAME = 'orca_router'
+const SERVER_NAME = 'quota_router'
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const PROBE_CACHE_TTL_MS = 15_000
 const PROBE_TIMEOUT_MS = 10_000
@@ -37,8 +37,8 @@ const ABSTRACT_TARGET_RANK = { light: 0, standard: 1, deep: 2, extreme: 3 }
 const SPECIAL_MODE_RANK = 5 // efforts at or above this rank are special modes, never auto-picked
 
 const DEFAULT_THRESHOLDS = {
-  criticalQuotaPct: envNumber('ORCA_ROUTER_CRITICAL_PCT', envNumber('ORCH_ROUTER_CRITICAL_PCT', 5)),
-  tightQuotaPct: envNumber('ORCA_ROUTER_TIGHT_PCT', envNumber('ORCH_ROUTER_TIGHT_PCT', 25))
+  criticalQuotaPct: envNumber('QUOTA_ROUTER_CRITICAL_PCT', envNumber('ORCA_ROUTER_CRITICAL_PCT', envNumber('ORCH_ROUTER_CRITICAL_PCT', 5))),
+  tightQuotaPct: envNumber('QUOTA_ROUTER_TIGHT_PCT', envNumber('ORCA_ROUTER_TIGHT_PCT', envNumber('ORCH_ROUTER_TIGHT_PCT', 25)))
 }
 
 function envNumber(name, fallback) {
@@ -51,7 +51,12 @@ function envNumber(name, fallback) {
 // ---------------------------------------------------------------------------
 
 function dataDir() {
-  return process.env.ORCA_ROUTER_DATA_DIR || process.env.ORCH_ROUTER_DATA_DIR || path.join(os.homedir(), '.orca-router')
+  return (
+    process.env.QUOTA_ROUTER_DATA_DIR ||
+    process.env.ORCA_ROUTER_DATA_DIR ||
+    process.env.ORCH_ROUTER_DATA_DIR ||
+    path.join(os.homedir(), '.quota-router')
+  )
 }
 
 function stateFilePath() {
@@ -109,7 +114,7 @@ function normalizeState(raw) {
     logs: Array.isArray(raw.logs)
       ? raw.logs
           .filter((l) => l && typeof l.id === 'string')
-          .map((l) => (l.source === 'orch-router' || l.source === 'orca-orch' ? { ...l, source: 'orca-router' } : l))
+          .map((l) => (l.source === 'orca-router' || l.source === 'orch-router' || l.source === 'orca-orch' ? { ...l, source: 'quota-router' } : l))
       : [],
     lastProbeAt: typeof raw.lastProbeAt === 'number' ? raw.lastProbeAt : null,
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : base.updatedAt
@@ -120,12 +125,14 @@ function loadState() {
   try {
     return normalizeState(JSON.parse(fs.readFileSync(stateFilePath(), 'utf8')))
   } catch {
-    if (!process.env.ORCA_ROUTER_DATA_DIR && !process.env.ORCH_ROUTER_DATA_DIR) {
-      try {
-        const legacy = path.join(os.homedir(), '.orch-router', 'state.json')
-        return normalizeState(JSON.parse(fs.readFileSync(legacy, 'utf8')))
-      } catch {
-        // Ignore if legacy state does not exist.
+    if (!process.env.QUOTA_ROUTER_DATA_DIR && !process.env.ORCA_ROUTER_DATA_DIR && !process.env.ORCH_ROUTER_DATA_DIR) {
+      for (const dirName of ['.orca-router', '.orch-router']) {
+        try {
+          const legacy = path.join(os.homedir(), dirName, 'state.json')
+          return normalizeState(JSON.parse(fs.readFileSync(legacy, 'utf8')))
+        } catch {
+          // Ignore if legacy state does not exist.
+        }
       }
     }
     return initialState()
@@ -526,7 +533,11 @@ function probeCodexRateLimits(now) {
 const probeState = { lastAttemptMs: 0, inflight: null }
 
 function liveProbeDisabled() {
-  return process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE === '1' || process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
+  return (
+    process.env.QUOTA_ROUTER_DISABLE_LIVE_PROBE === '1' ||
+    process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE === '1' ||
+    process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
+  )
 }
 
 /** Probe live telemetry (cached ~15s) and persist fresh pools/models/lastProbeAt. */
@@ -654,8 +665,8 @@ function buildRoutingContext(state, tier, workload, requestedEffortInput, now) {
     `Never route to a pool listed in circuitBrokenPools (critical <= ${th.criticalQuotaPct}% or cooldown) unless every candidate pool is broken.`,
     `Balance BOTH windows: prefer pools whose 5h AND weekly remaining % are healthy; pools at <= ${th.tightQuotaPct}% are tight, so shift traffic away unless the task needs that pool. A weekly window resetting soon with a large surplus is cheap capacity to spend now.`,
     'Soft affinity only (see affinityBonus): reasoning/codex-oriented pools suit backend/refactor/review/debug; broad-context pools suit frontend/research/docs. Cross-pool fallback is always allowed when quotas tighten.',
-    `Effort floor for this workload is "${effortFloor}"${effortFloor === 'medium' ? ' (coding/review work must not run below medium; low is only for ultra-light read-only lookups)' : ''}. Use each model\'s suggestedEffort, or call orch_resolve_effort, so --effort is always one of that model\'s declared efforts.`,
-    'After worker-start returns, call orch_record_dispatch; on worker_done/escalation call orch_update_dispatch; on 429/quota exhaustion call orch_report_rate_limit.'
+    `Effort floor for this workload is "${effortFloor}"${effortFloor === 'medium' ? ' (coding/review work must not run below medium; low is only for ultra-light read-only lookups)' : ''}. Use each model\'s suggestedEffort, or call quota_resolve_effort, so --effort is always one of that model\'s declared efforts.`,
+    'After worker-start returns, call quota_record_dispatch; on worker_done/escalation call quota_update_dispatch; on 429/quota exhaustion call quota_report_rate_limit.'
   ]
 
   return {
@@ -700,7 +711,7 @@ function computeStats(logs, period, now) {
   return {
     period,
     totalDispatches: rows.length,
-    orchestratedCount: rows.filter((l) => l.source === 'orca-router' || l.source === 'orch-router' || l.source === 'orca-orch').length,
+    orchestratedCount: rows.filter((l) => l.source === 'quota-router' || l.source === 'orca-router' || l.source === 'orch-router' || l.source === 'orca-orch').length,
     manualCount: rows.filter((l) => l.source === 'manual').length,
     byPool: tally((l) => l.poolId),
     byTier: tally((l) => l.tier),
@@ -738,7 +749,7 @@ function oneOf(args, key, allowed, { required = false, fallback = null } = {}) {
 
 const TOOLS = [
   {
-    name: 'orch_get_routing_context',
+    name: 'quota_get_routing_context',
     description:
       'Get the live, model-agnostic routing context for ONE abstract tier + workload: routing profile, UI overrides (preferred/excluded models), quota pools with 5h and weekly remaining % + reset countdowns, circuit-broken pools, ranked candidate pools each with eligible worker models (declared efforts, suggestedEffort, isPreferredForTier) and selection guidance. Call once per planned subtask BEFORE choosing {agent, model, effort}. Probes live models/quotas (cached ~15s) unless forceRefresh is true.',
     inputSchema: {
@@ -754,7 +765,7 @@ const TOOLS = [
     }
   },
   {
-    name: 'orch_resolve_effort',
+    name: 'quota_resolve_effort',
     description:
       'Map an abstract effort (light|standard|deep|extreme) to a concrete --effort value valid for the given live model. Enforces the >= medium floor for coding/review workloads (except the saver profile) and clamps strictly to the efforts the model declares.',
     inputSchema: {
@@ -770,7 +781,7 @@ const TOOLS = [
     }
   },
   {
-    name: 'orch_record_dispatch',
+    name: 'quota_record_dispatch',
     description:
       'Record a worker you just started via `orca orchestration worker-start` in the shared routing work log so the Orca plugin UI shows it. Call right after worker-start returns its receipt (runId, taskId, dispatchId, terminalId). Keep routingReason <= 120 chars.',
     inputSchema: {
@@ -796,13 +807,13 @@ const TOOLS = [
     }
   },
   {
-    name: 'orch_update_dispatch',
+    name: 'quota_update_dispatch',
     description:
       'Update a recorded dispatch (match by id, dispatchId or terminalId). Terminal statuses (done|failed|stopped) set endedAt and durationMs. With rateLimited=true the worker\'s pool is also put into cooldown so later routing diverts away.',
     inputSchema: {
       type: 'object',
       properties: {
-        id: { type: 'string', description: 'Log entry id returned by orch_record_dispatch.' },
+        id: { type: 'string', description: 'Log entry id returned by quota_record_dispatch.' },
         dispatchId: { type: 'string' },
         terminalId: { type: 'string' },
         status: { type: 'string', enum: LOG_STATUSES },
@@ -815,9 +826,9 @@ const TOOLS = [
     }
   },
   {
-    name: 'orch_report_rate_limit',
+    name: 'quota_report_rate_limit',
     description:
-      'Mark a quota pool as rate-limited (circuit-breaker cooldown) so subsequent orch_get_routing_context calls immediately route away from it. Default cooldown is 15 minutes.',
+      'Mark a quota pool as rate-limited (circuit-breaker cooldown) so subsequent quota_get_routing_context calls immediately route away from it. Default cooldown is 15 minutes.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -830,13 +841,13 @@ const TOOLS = [
     }
   },
   {
-    name: 'orch_get_logs',
+    name: 'quota_get_logs',
     description: 'Return recent routing work-log entries (newest first) plus an aggregate RoutingStats summary for the period.',
     inputSchema: {
       type: 'object',
       properties: {
         limit: { type: 'number', description: 'Max entries (default 50, max 500).' },
-        source: { type: 'string', enum: ['orca-router', 'manual', 'all'], description: 'Default: all.' },
+        source: { type: 'string', enum: ['quota-router', 'manual', 'all'], description: 'Default: all.' },
         period: { type: 'string', enum: ['day', 'week', 'all'], description: 'Default: all.' }
       },
       additionalProperties: false
@@ -845,7 +856,7 @@ const TOOLS = [
 ]
 
 const HANDLERS = {
-  async orch_get_routing_context(args) {
+  async quota_get_routing_context(args) {
     const tier = oneOf(args, 'tier', TIERS, { required: true })
     const workload = oneOf(args, 'workload', WORKLOADS, { fallback: 'general' })
     const requestedEffort = oneOf(args, 'requestedEffort', EFFORTS)
@@ -856,7 +867,7 @@ const HANDLERS = {
     return buildRoutingContext(state, tier, workload, requestedEffort, now)
   },
 
-  async orch_resolve_effort(args) {
+  async quota_resolve_effort(args) {
     const agent = str(args, 'agent', { required: true })
     const model = str(args, 'model', { required: true })
     const requested = oneOf(args, 'requestedEffort', EFFORTS, { fallback: 'standard' })
@@ -870,7 +881,7 @@ const HANDLERS = {
     }
     if (!found) {
       throw new ToolError(
-        `Unknown model "${model}" for agent "${agent}". Use a model id from orch_get_routing_context candidates[].eligibleModels[].id.`
+        `Unknown model "${model}" for agent "${agent}". Use a model id from quota_get_routing_context candidates[].eligibleModels[].id.`
       )
     }
     const supportedEfforts = found.efforts || []
@@ -885,7 +896,7 @@ const HANDLERS = {
     }
   },
 
-  async orch_record_dispatch(args) {
+  async quota_record_dispatch(args) {
     const taskTitle = str(args, 'taskTitle', { required: true })
     const agent = str(args, 'agent', { required: true })
     const model = str(args, 'model', { required: true })
@@ -898,8 +909,8 @@ const HANDLERS = {
     const entry = mutateState((state) => {
       const m = state.models.find((x) => x.agent === agent && x.id === model)
       const e = {
-        id: `orch_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
-        source: 'orca-router',
+        id: `qr_${now.toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+        source: 'quota-router',
         createdAt: now,
         updatedAt: now,
         endedAt: null,
@@ -932,7 +943,7 @@ const HANDLERS = {
     return { ok: true, entry }
   },
 
-  async orch_update_dispatch(args) {
+  async quota_update_dispatch(args) {
     const status = oneOf(args, 'status', LOG_STATUSES, { required: true })
     const id = str(args, 'id')
     const dispatchId = str(args, 'dispatchId')
@@ -964,7 +975,7 @@ const HANDLERS = {
     })
   },
 
-  async orch_report_rate_limit(args) {
+  async quota_report_rate_limit(args) {
     const poolId = str(args, 'poolId', { required: true })
     const reason = str(args, 'reason', { required: true })
     const minutes = typeof args.cooldownMinutes === 'number' && args.cooldownMinutes > 0 ? args.cooldownMinutes : DEFAULT_COOLDOWN_MIN
@@ -975,8 +986,8 @@ const HANDLERS = {
     })
   },
 
-  async orch_get_logs(args) {
-    const source = oneOf(args, 'source', ['orca-router', 'manual', 'all'], { fallback: 'all' })
+  async quota_get_logs(args) {
+    const source = oneOf(args, 'source', ['quota-router', 'manual', 'all'], { fallback: 'all' })
     const period = oneOf(args, 'period', ['day', 'week', 'all'], { fallback: 'all' })
     const limit = clamp(typeof args.limit === 'number' && args.limit > 0 ? Math.floor(args.limit) : 50, 1, MAX_LOGS)
     const state = loadState()
@@ -1045,7 +1056,7 @@ async function handleMessage(msg) {
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: SERVER_NAME, version: serverVersion() },
             instructions:
-              'Model-agnostic quota router. Call orch_get_routing_context per subtask, pick {agent, model, effort} from the live candidates, dispatch with `orca orchestration worker-start`, then log it with orch_record_dispatch.'
+              'Model-agnostic quota router. Call quota_get_routing_context per subtask, pick {agent, model, effort} from the live candidates, dispatch with `orca orchestration worker-start`, then log it with quota_record_dispatch.'
           }
         }
       }

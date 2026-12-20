@@ -13,14 +13,14 @@ afterEach(async () => {
     await fs.rm(tempDir, { recursive: true, force: true })
     tempDir = undefined
   }
-  delete process.env.ORCA_ROUTER_DATA_DIR
-  delete process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE
+  delete process.env.QUOTA_ROUTER_DATA_DIR
+  delete process.env.QUOTA_ROUTER_DISABLE_LIVE_PROBE
 })
 
 test('worker manages profile, overrides, cooldowns, logs, exports, and events', async () => {
-  tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orca-router-worker-test-'))
-  process.env.ORCA_ROUTER_DATA_DIR = tempDir
-  process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE = '1'
+  tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'quota-router-worker-test-'))
+  process.env.QUOTA_ROUTER_DATA_DIR = tempDir
+  process.env.QUOTA_ROUTER_DISABLE_LIVE_PROBE = '1'
 
   const now = Date.now()
   let seed = createInitialRouterState(now)
@@ -54,7 +54,7 @@ test('worker manages profile, overrides, cooldowns, logs, exports, and events', 
   seed = recordLogEntry(
     seed,
     {
-      source: 'orca-router',
+      source: 'quota-router',
       agent: 'codex',
       poolId: 'codex:default',
       model: 'model-alpha',

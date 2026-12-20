@@ -1,4 +1,4 @@
-// Plugin background worker for orca-router.
+// Plugin background worker for quota-router.
 // Bridges Orca's native UI panel, status bar, lifecycle events/hooks, shared state.json,
 // live model/quota probes, and Orca orchestration worker control.
 import { execFile } from 'node:child_process'
@@ -209,6 +209,7 @@ function mapWorkerState(rawState: unknown): RoutingLogStatus {
 
 function isLiveProbeDisabled(): boolean {
   return (
+    process.env.QUOTA_ROUTER_DISABLE_LIVE_PROBE === '1' ||
     process.env.ORCA_ROUTER_DISABLE_LIVE_PROBE === '1' ||
     process.env.ORCH_ROUTER_DISABLE_LIVE_PROBE === '1'
   )
@@ -278,7 +279,7 @@ async function pollLiveWorkers(state: RouterState): Promise<ActiveWorkerSummary[
       state: status,
       startedAt: matchedLog?.createdAt ?? Date.now(),
       keepOpen: Boolean(w.keepOpen),
-      source: matchedLog?.source ?? 'orca-router'
+      source: matchedLog?.source ?? 'quota-router'
     })
   }
   cachedLiveWorkers = results
@@ -302,7 +303,7 @@ async function updateStatusBar(orca: OrcaWorkerApi, snapshot: DashboardSnapshot)
 
   const tone = hasCritical ? 'danger' : hasTight ? 'warning' : activeCount > 0 ? 'accent' : 'neutral'
   const tooltipLines = [
-    `Orca Router（${PROFILE_LABEL_ZH[snapshot.state.profile]}模式）`,
+    `Quota Router（${PROFILE_LABEL_ZH[snapshot.state.profile]}模式）`,
     ...pools.map(
       (p) =>
         `${p.label}：5h ${p.fiveHour.remainingPct ?? '未知'}% / 周窗 ${p.weekly.remainingPct ?? '未知'}%（${p.status}）`
@@ -406,7 +407,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (d) activeDisposeList.push(() => d.dispose())
   }
 
-  // Sync bundled /orca-router skill on activation if enabled.
+  // Sync bundled /quota-router skill on activation if enabled.
   void (async () => {
     const settings = await loadSettings(orca)
     if (settings.autoSyncSkill && !isLiveProbeDisabled()) {
@@ -573,13 +574,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const stamp = new Date().toISOString().slice(0, 10)
       if (format === 'json') {
         return {
-          filename: `orca-router-logs-${period}-${stamp}.json`,
+          filename: `quota-router-logs-${period}-${stamp}.json`,
           mimeType: 'application/json',
           content: exportLogsAsJson(current.logs, period)
         }
       }
       return {
-        filename: `orca-router-logs-${period}-${stamp}.md`,
+        filename: `quota-router-logs-${period}-${stamp}.md`,
         mimeType: 'text/markdown',
         content: exportLogsAsMarkdown(current.logs, period)
       }
@@ -613,7 +614,7 @@ export default function activate(orca: OrcaWorkerApi): void {
           // Ignore if desktop window unavailable.
         }
       }
-      return '请在 Orca 右侧边栏点击「Orca Router」图标打开路由仪表盘。'
+      return '请在 Orca 右侧边栏点击「Quota Router」图标打开路由仪表盘。'
     })
   )
 
@@ -630,7 +631,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const res = syncSkillToUser()
       if (orca.host.has('notifications.show')) {
         await orca.host.call('notifications.show', {
-          title: 'Orca Router Skill',
+          title: 'Quota Router Skill',
           body: res.message
         }).catch(() => {})
       }
@@ -650,12 +651,12 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!settings.captureManualLaunches) return
         const current = await readState()
         const now = Date.now()
-        // Avoid duplicating an entry already recorded by /orca-router for this terminal.
+        // Avoid duplicating an entry already recorded by /quota-router for this terminal.
         if (
           event.terminalId &&
           current.logs.some(
             (l) =>
-              l.source === 'orca-router' &&
+              l.source === 'quota-router' &&
               l.terminalId === event.terminalId &&
               now - l.createdAt < 15_000
           )

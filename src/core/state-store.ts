@@ -19,8 +19,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
 
 export function resolveDataDir(): string {
-  const override = process.env.ORCA_ROUTER_DATA_DIR?.trim() || process.env.ORCH_ROUTER_DATA_DIR?.trim()
-  return override || path.join(os.homedir(), '.orca-router')
+  const override =
+    process.env.QUOTA_ROUTER_DATA_DIR?.trim() ||
+    process.env.ORCA_ROUTER_DATA_DIR?.trim() ||
+    process.env.ORCH_ROUTER_DATA_DIR?.trim()
+  return override || path.join(os.homedir(), '.quota-router')
 }
 
 export function getStateFilePath(dataDir?: string): string {
@@ -62,8 +65,8 @@ function normalizeState(raw: unknown): RouterState {
     logs: Array.isArray(obj.logs)
       ? obj.logs.slice(0, MAX_LOG_ENTRIES).map((entry) => {
           const src = entry ? (entry as { source?: string }).source : undefined
-          return src === 'orca-orch' || src === 'orch-router'
-            ? { ...entry, source: 'orca-router' as RoutingLogSource }
+          return src === 'orca-router' || src === 'orca-orch' || src === 'orch-router'
+            ? { ...entry, source: 'quota-router' as RoutingLogSource }
             : entry
         })
       : [],
@@ -78,15 +81,20 @@ export async function readState(dataDir?: string): Promise<RouterState> {
     return normalizeState(JSON.parse(raw))
   } catch {
     const hasCustomDir = Boolean(
-      dataDir || process.env.ORCA_ROUTER_DATA_DIR?.trim() || process.env.ORCH_ROUTER_DATA_DIR?.trim()
+      dataDir ||
+        process.env.QUOTA_ROUTER_DATA_DIR?.trim() ||
+        process.env.ORCA_ROUTER_DATA_DIR?.trim() ||
+        process.env.ORCH_ROUTER_DATA_DIR?.trim()
     )
     if (!hasCustomDir) {
-      try {
-        const legacyPath = path.join(os.homedir(), '.orch-router', 'state.json')
-        const legacyRaw = await fs.readFile(legacyPath, 'utf8')
-        return normalizeState(JSON.parse(legacyRaw))
-      } catch {
-        // Ignore if legacy state does not exist.
+      for (const dirName of ['.orca-router', '.orch-router']) {
+        try {
+          const legacyPath = path.join(os.homedir(), dirName, 'state.json')
+          const legacyRaw = await fs.readFile(legacyPath, 'utf8')
+          return normalizeState(JSON.parse(legacyRaw))
+        } catch {
+          // Ignore if legacy state does not exist.
+        }
       }
     }
     return createInitialRouterState()
@@ -147,7 +155,7 @@ export function recordLogEntry(
 ): { state: RouterState; entry: RoutingLogEntry } {
   const entry: RoutingLogEntry = {
     id: `log_${nowMs}_${Math.random().toString(36).slice(2, 8)}`,
-    source: partial.source ?? 'orca-router',
+    source: partial.source ?? 'quota-router',
     createdAt: partial.createdAt ?? nowMs,
     updatedAt: partial.updatedAt ?? nowMs,
     endedAt: partial.endedAt ?? null,
@@ -269,7 +277,7 @@ export function computeStats(
   let durationCount = 0
 
   for (const entry of scoped) {
-    if (entry.source === 'orca-router') orchestratedCount++
+    if (entry.source === 'quota-router') orchestratedCount++
     else manualCount++
     increment(byPool, entry.poolId)
     increment(byTier, entry.tier ?? 'unassigned')
@@ -336,10 +344,10 @@ export function exportLogsAsMarkdown(
   const scoped = filterLogsByPeriod(logs, period, nowMs)
   const stats = computeStats(logs, period, nowMs)
   const lines: string[] = [
-    `# Orca Router Log Report (${period})`,
+    `# Quota Router Log Report (${period})`,
     '',
     `- Exported: ${new Date(nowMs).toISOString()}`,
-    `- Total dispatches: **${stats.totalDispatches}** (orca-router: ${stats.orchestratedCount}, manual: ${stats.manualCount})`,
+    `- Total dispatches: **${stats.totalDispatches}** (quota-router: ${stats.orchestratedCount}, manual: ${stats.manualCount})`,
     `- Average duration: ${formatDuration(stats.avgDurationMs)}`,
     '',
     '| Time | Source | Status | Agent / Pool | Model | Effort | Tier | Task | Duration | Reason |',

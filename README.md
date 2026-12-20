@@ -1,10 +1,10 @@
-# Orca Router
+# orca-router-plugin
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-面向 **Orca** 的**模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘**插件。
+面向 **Orca** 的**模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘**插件（插件名 **Quota Router**，ID `tfiyuenlau.quota-router`，技能 `/quota-router`，MCP `quota_router`）。
 
-Orca Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽象路由体系：每次调用 `/orca-router` 时，实时探测当前已安装 Agent 的**最新模型目录**与 **5 小时 / 周窗口剩余额度**，由协调器 LLM 按抽象档位与任务亲和度动态选择 `{agent, model, effort}`，严格通过 Orca 原生 `orca orchestration worker-start` 派发子话题，并在 Orca 原生侧边栏面板和底部状态栏中实时呈现工作日志与额度水位。
+**orca-router-plugin**（插件 **Quota Router**）在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽象路由体系：每次调用 `/quota-router` 时，实时探测当前已安装 Agent 的**最新模型目录**与 **5 小时 / 周窗口剩余额度**，由协调器 LLM 按抽象档位与任务亲和度动态选择 `{agent, model, effort}`，严格通过 Orca 原生 `orca orchestration worker-start` 派发子话题，并在 Orca 原生侧边栏面板和底部状态栏中实时呈现工作日志与额度水位。
 
 ---
 
@@ -12,14 +12,14 @@ Orca Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽�
 
 ### 1. 模型列表全自动实时发现（永不过时）
 
-插件代码、路由规则与 `/orca-router` 技能中**不硬编码任何具体模型型号或代际名称**。模型列表完全在运行时动态获取，当模型厂商发布新前沿模型或下线旧模型时会自动同步变化：
+插件代码、路由规则与 `/quota-router` 技能中**不硬编码任何具体模型型号或代际名称**。模型列表完全在运行时动态获取，当模型厂商发布新前沿模型或下线旧模型时会自动同步变化：
 
 - **数据来源**：实时调用 `orca agent models --json` 读取当前宿主上各已安装 Agent（如 `codex`、`antigravity` 及未来扩展的任意 Agent）的实时模型目录、默认标记、描述信息与声明的思考强度列表（`efforts`）。
 - **四重自动刷新机制**：
   1. **插件启动 / 升级重启时**立即探测最新模型目录与额度池；
   2. **后台定时同步**：额度池按设置间隔（默认 60 秒）轮询，模型目录每 **10 分钟**自动重新探测一次；
-  3. **每次 `/orca-router` 路由前**：MCP 工具 `orch_get_routing_context` 会按 15 秒缓存窗口（或 `forceRefresh: true`）实时拉取最新模型与额度，并过滤掉非 Worker 类型的内置编排器模型；
-  4. **面板手动刷新**：点击侧边栏右上角刷新按钮（或命令面板执行 `Orca Router：刷新实时模型列表与额度池`）可立即触发全量同步。
+  3. **每次 `/quota-router` 路由前**：MCP 工具 `quota_get_routing_context` 会按 15 秒缓存窗口（或 `forceRefresh: true`）实时拉取最新模型与额度，并过滤掉非 Worker 类型的内置编排器模型；
+  4. **面板手动刷新**：点击侧边栏右上角刷新按钮（或命令面板执行 `Quota Router：刷新实时模型列表与额度池`）可立即触发全量同步。
 - **旧模型下线兼容**：若用户在 UI 槽位中曾手动绑定过某个首选模型，而该模型随后被厂商下线，面板会自动标记「已不在实时列表」，路由时安全回退至最新可用模型，不会导致派发失败。
 
 ### 2. 双窗口负载均衡与抽象路由
@@ -35,7 +35,7 @@ Orca Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽�
   - 顶部实时模型目录计数与上次同步时间、多池 5h / 周窗口进度条与一键解除冷却；
   - **路由日志**：完整展示来源（`编排路由` / `手动启动`）、目标模型、思考强度、抽象档位、路由理由、Run/Task/Dispatch ID、耗时，支持多维筛选与一键聚焦对应子话题；
   - **活跃子话题**：管理当前运行中的 Orca Worker，支持一键聚焦、保持打开（`keep-open`）或终止（`worker-stop`）；
-  - **策略与槽位**：一键切换「均衡模式 / 质量优先 / 省额优先」，配置各抽象档位首选与排除模型，查看并同步 `/orca-router` 技能；
+  - **策略与槽位**：一键切换「均衡模式 / 质量优先 / 省额优先」，配置各抽象档位首选与排除模型，查看并同步 `/quota-router` 技能；
   - **统计与导出**：按近 24 小时 / 近 7 天 / 全部统计各额度池与档位分布，支持导出 JSON 或 Markdown 报告。
 - **底部状态栏常驻条目**：实时显示当前策略档位、最紧额度池水位与活跃子话题数量。
 
@@ -44,20 +44,20 @@ Orca Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽�
 ## 架构总览
 
 ```text
-用户调用 /orca-router <任务>
+用户调用 /quota-router <任务>
   │
-  ├─ 1. 执行 ORCA skills get orchestration        ← 始终加载与当前 Orca 版本匹配的原生编排指南
-  ├─ 2. 调用 MCP orch_get_routing_context ───────► mcp/server.mjs（零依赖 stdio MCP Server）
+  ├─ 1. 执行 ORCA skills get orchestration         ← 始终加载与当前 Orca 版本匹配的原生编排指南
+  ├─ 2. 调用 MCP quota_get_routing_context ───────► mcp/server.mjs（零依赖 stdio MCP Server `quota_router`）
   │                                                 ├─ 实时探测 orca agent models --json
   │                                                 ├─ 实时探测 agy usage（Gemini + Claude/GPT 双池）
   │                                                 └─ 读取 ~/.codex/sessions 最新 rate_limits
   ├─ 3. 协调器 LLM 从实时候选目录择优 {agent, model, effort}
-  ├─ 4. 执行 ORCA orchestration worker-start …    ← 严格走 Orca 原生子话题与 worktree 隔离
-  └─ 5. 调用 orch_record_dispatch / orch_update_dispatch
+  ├─ 4. 执行 ORCA orchestration worker-start …     ← 严格走 Orca 原生子话题与 worktree 隔离
+  └─ 5. 调用 quota_record_dispatch / quota_update_dispatch
                                                     │
                     ┌───────────────────────────────┘
                     ▼
-          ~/.orca-router/state.json（原子持久化共享状态，支持 ORCA_ROUTER_DATA_DIR 覆盖）
+          ~/.quota-router/state.json（原子持久化共享状态，支持 QUOTA_ROUTER_DATA_DIR 覆盖）
                     ▲
                     │（文件变更 2.5s 内自动推送）
        src/worker.ts（插件后台 Worker + Hook/Event 捕获）
@@ -76,8 +76,8 @@ Orca Router 在 Orca 原生 `/orchestration` 之上构建了一层轻薄的抽�
    ```text
    https://github.com/TfiyuenLau/orca-router-plugin.git
    ```
-   核对插件权限列表后点击批准，安装完成即自动启用并同步 `/orca-router` 技能到 `~/.agents/skills/orca-router/SKILL.md`。
-2. **更新**：在 **设置 → 插件 → Orca Router** 中点击 **更新**（或开启自动更新）；如新版不满意，可直接在插件详情页一键回滚到上一版本。
+   核对插件权限列表后点击批准，安装完成即自动启用并同步 `/quota-router` 技能到 `~/.agents/skills/quota-router/SKILL.md`。
+2. **更新**：在 **设置 → 插件 → Quota Router** 中点击 **更新**（或开启自动更新）；如新版不满意，可直接在插件详情页一键回滚到上一版本。
 
 ### 方式二：通过 Orca CLI 一键安装与更新
 
@@ -94,7 +94,7 @@ orca plugin install https://github.com/TfiyuenLau/orca-router-plugin.git --appro
 orca plugin install https://github.com/TfiyuenLau/orca-router-plugin.git --ref main
 ```
 
-**日常更新**（同仓库且未新增权限/命令时，Orca 会自动沿用已有授权，**无需再次审批**；重启后会自动同步最新 `/orca-router` 技能）：
+**日常更新**（同仓库且未新增权限/命令时，Orca 会自动沿用已有授权，**无需再次审批**；重启后会自动同步最新 `/quota-router` 技能）：
 
 ```bash
 orca plugin update tfiyuenlau.quota-router
@@ -114,25 +114,25 @@ npm run orca:update    # 等价于 node scripts/orca-manage.mjs update
 ```bash
 orca plugin dev load .
 # 首次需按提示加 --approve <fingerprint>
-npm run sync-skill     # 将本地 skills/orca-router/SKILL.md 同步到 ~/.agents/skills/
+npm run sync-skill     # 将本地 skills/quota-router/SKILL.md 同步到 ~/.agents/skills/
 ```
 
 ---
 
-## 使用 `/orca-router`
+## 使用 `/quota-router`
 
 安装并开启插件后，在任意新启动的 Agent 会话中输入：
 
 ```text
-/orca-router <你的需求或拆分目标>
+/quota-router <你的需求或拆分目标>
 ```
 
 协调器将自动：
 1. 调用 `orca skills get orchestration` 获取当前 Orca 版本的原生编排指令；
-2. 通过 `orca_router` MCP 实时获取最新可用模型目录与三池 5h / 周额度；
+2. 通过 `quota_router` MCP 实时获取最新可用模型目录与三池 5h / 周额度；
 3. 按抽象档位、双窗口负载均衡、软亲和度与思考强度底线选定最优 `{agent, model, effort}`；
 4. 通过 `orca orchestration worker-start --environment local ...` 并行派发原生子话题；
-5. 自动将每次路由决策、状态流转与 429 熔断同步到 Orca 右侧边栏 **Orca Router** 面板。
+5. 自动将每次路由决策、状态流转与 429 熔断同步到 Orca 右侧边栏 **Quota Router** 面板。
 
 ---
 
@@ -161,8 +161,8 @@ npm run release-check    # 执行上述全部发布门禁
 3. 提交改动并打**附注（annotated）语义化版本标签**（`orca plugin update` 会自动跟踪最新的 `vX.Y.Z` 标签）：
    ```bash
    git add -A
-   git commit -m "chore: release v0.4.1"
-   git tag -a v0.4.1 -m "Release v0.4.1"
+   git commit -m "chore: release v0.5.0"
+   git tag -a v0.5.0 -m "Release v0.5.0"
    git push origin main --follow-tags
    ```
 4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。
@@ -179,13 +179,13 @@ src/
   worker.ts             后台 Worker（定时探测模型与额度、状态文件监听、状态栏、Hook/Event）
   panel.tsx             Orca 原生组件侧边栏仪表盘
   panel.check.ts        orca plugin check 场景定义
-  skill-sync.ts         /orca-router 技能自动同步模块
+  skill-sync.ts         /quota-router 技能自动同步模块
   core/                 状态存储、动态模型目录、多池额度探测、抽象路由引擎与单测
 mcp/
   server.mjs            零依赖 stdio JSON-RPC MCP Server（6 个路由与日志工具）
   server.test.mjs       MCP 端到端测试
-skills/orca-router/
-  SKILL.md              /orca-router 技能定义（运行时联动原生 /orchestration）
+skills/quota-router/
+  SKILL.md              /quota-router 技能定义（运行时联动原生 /orchestration）
 scripts/
   orca-manage.mjs       一键安装 / 更新 / 本地开发辅助脚本
   sync-skill.mjs        手动或 Dry-run 同步技能脚本

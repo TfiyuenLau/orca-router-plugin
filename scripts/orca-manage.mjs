@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unified Orca plugin install / update / dev-load helper for Orca Router.
+// Unified Orca plugin install / update / dev-load helper for Quota Router.
 // Usage:
 //   node scripts/orca-manage.mjs install [--ref <tag-or-branch>] [--approve <fingerprint>]
 //   node scripts/orca-manage.mjs update  [--approve <fingerprint>]
@@ -75,9 +75,9 @@ if (res.status !== 0) {
 
 const version = parsed?.result?.version ?? parsed?.result?.plugin?.version ?? 'latest'
 const commit = parsed?.result?.resolvedCommit?.slice(0, 8) ?? ''
-console.log(`✓ Orca Router ${action} 成功（v${version}${commit ? ` · ${commit}` : ''}）`)
+console.log(`✓ Quota Router ${action} 成功（v${version}${commit ? ` · ${commit}` : ''}）`)
 
-// Always keep ~/.agents/skills/orca-router/SKILL.md aligned as well.
+// Always keep ~/.agents/skills/quota-router/SKILL.md aligned as well.
 const syncRes = spawnSync(process.execPath, [path.join(root, 'scripts', 'sync-skill.mjs')], {
   cwd: root,
   stdio: 'inherit',

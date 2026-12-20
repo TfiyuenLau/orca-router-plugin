@@ -1,4 +1,4 @@
-// Frozen shared domain types for orca-router (plugin worker, core engine, panel UI, and MCP bridge).
+// Frozen shared domain types for quota-router (plugin worker, core engine, panel UI, and MCP bridge).
 // Zero concrete model names or provider-generation identifiers belong anywhere in this schema.
 
 export type RoutingProfile = 'balanced' | 'quality' | 'saver'
@@ -81,7 +81,7 @@ export interface SlotOverride {
 
 export type SlotOverrides = Record<AbstractTier, SlotOverride>
 
-export type RoutingLogSource = 'orca-router' | 'manual'
+export type RoutingLogSource = 'quota-router' | 'manual'
 
 export type RoutingLogStatus =
   | 'dispatched'

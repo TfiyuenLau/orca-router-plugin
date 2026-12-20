@@ -1,12 +1,12 @@
 ---
-name: orca-router
-description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /orca-router、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /orca-router or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
+name: quota-router
+description: "Quota-aware, model-agnostic multi-agent orchestration on top of Orca's native /orchestration. 当用户输入 /quota-router、要求「按额度自动路由 / 多 agent 并行 / 分配 worker / 根据 5h 与周额度挑选模型和推理强度」时使用。Use when the user invokes /quota-router or asks to split work across Orca workers while routing each subtask to the best live agent, model and effort by tier, workload and remaining quota."
 ---
 
-# /orca-router — live-routed Orca orchestration
+# /quota-router — live-routed Orca orchestration
 
-`/orca-router` is a thin routing layer over Orca's own `/orchestration`. The Orca Router plugin
-(MCP server `orca_router`) knows which agents, models, efforts and quota pools are live right now;
+`/quota-router` is a thin routing layer over Orca's own `/orchestration`. The Quota Router plugin
+(MCP server `quota_router`) knows which agents, models, efforts and quota pools are live right now;
 **you** (the coordinator LLM) make the final `{agent, model, effort}` choice for every subtask.
 Never rely on remembered model names: they go stale. Only use what the MCP tools return.
 
@@ -34,7 +34,7 @@ Break the request into subtasks. For each one choose an abstract:
 - `tier`: `frontier` (hardest, deepest reasoning) | `workhorse` (solid default) | `fast` (light, cheap, low latency)
 - `workload`: `backend` | `frontend` | `research` | `refactor` | `review` | `debug` | `docs` | `general`
 
-Call `orch_get_routing_context` (MCP server `orca_router`) with `{ tier, workload }` (optionally
+Call `quota_get_routing_context` (MCP server `quota_router`) with `{ tier, workload }` (optionally
 `requestedEffort`: `light` | `standard` | `deep` | `extreme`; `forceRefresh: true` right after a
 rate-limit report). The reply contains the active `profile`, UI `overrides`, every quota `pool` with
 5h and weekly remaining % plus reset countdowns, `circuitBrokenPools`, ranked `candidates[]` each
@@ -58,7 +58,7 @@ Select from `candidates[].eligibleModels` only:
   most capable (`frontier`), a balanced default (`workhorse`) or lightest (`fast`).
 - **Effort floor:** coding and review work (backend, frontend, refactor, review, debug) must run at
   `medium` or higher. `low` is allowed only for ultra-light read-only lookups or under the `saver`
-  profile. Use the model's `suggestedEffort`, or call `orch_resolve_effort` with
+  profile. Use the model's `suggestedEffort`, or call `quota_resolve_effort` with
   `{ agent, model, requestedEffort, workload }`, so `--effort` is always a value that exact model
   declares. Never pass an effort the model does not list.
 
@@ -81,19 +81,19 @@ ORCA orchestration worker-start --environment local --spec-file <file> \
 ## 5. Record telemetry for the Orca UI
 
 - Immediately after each `worker-start` returns its receipt (`runId`, `taskId`, `dispatchId`,
-  `terminalId`), call `orch_record_dispatch` with `taskTitle`, `agent`, `model`, `resolvedEffort`,
+  `terminalId`), call `quota_record_dispatch` with `taskTitle`, `agent`, `model`, `resolvedEffort`,
   `tier`, `workload`, `requestedEffort`, the receipt ids, `worktree` and a concise
   `routingReason` (<= 120 characters, e.g. "healthy dual-window pool, backend affinity").
-- When Orca wakes you with `worker_done` or `escalation`, call `orch_update_dispatch`
+- When Orca wakes you with `worker_done` or `escalation`, call `quota_update_dispatch`
   (`dispatchId` or `terminalId`, `status`: `done` | `failed` | `blocked` | `stopped`, short
   `outcomeNote`).
-- If a worker hit a 429 or exhausted its quota, set `rateLimited: true` on `orch_update_dispatch`
-  and/or call `orch_report_rate_limit` with the `poolId`, so later routing diverts immediately.
+- If a worker hit a 429 or exhausted its quota, set `rateLimited: true` on `quota_update_dispatch`
+  and/or call `quota_report_rate_limit` with the `poolId`, so later routing diverts immediately.
   Re-fetch routing context (`forceRefresh: true`) before re-dispatching.
 
 ## Quick rules
 
 - Native Orca orchestration workers only; no other subagent mechanism.
 - Routing decisions come from live MCP data, never from memory or hardcoded names.
-- One `orch_get_routing_context` call per planned subtask (tier + workload).
+- One `quota_get_routing_context` call per planned subtask (tier + workload).
 - Always log every dispatch and its outcome so the Orca panel stays accurate.

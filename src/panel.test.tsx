@@ -371,6 +371,27 @@ test('workers tab renders active workers and dispatches keep-open and stop actio
   assertClean(view)
 })
 
+test('session cards distinguish cache hits, zero hits, and missing usage', async () => {
+  const current = makeSnapshot()
+  const host = mockHost({ requests: { 'router.getState': () => current } })
+  const view = (activeView = await mount(panel, { host }))
+  assert.ok(view.find({ text: '缓存命中率 暂无数据' }))
+
+  const usage = { inputTokens: 400, cachedInputTokens: 330 }
+  await view.post('router.stateChanged', {
+    ...current,
+    cacheUsageByLogId: { 'log-1': usage, 'log-2': { inputTokens: 100, cachedInputTokens: 0 } },
+    workers: [{ ...current.workers[0]!, cacheUsage: usage }]
+  })
+  assert.ok(view.find({ text: '缓存命中率 82.5%' }))
+  assert.ok(view.find({ text: '缓存命中率 0%' }))
+  assert.equal(view.find({ text: '缓存命中率 暂无数据' }), null)
+
+  await view.select({ label: '功能视图' }, 'workers')
+  assert.ok(view.find({ text: '缓存命中率 82.5%' }))
+  assertClean(view)
+})
+
 test('controls tab updates profile, preferred model, excluded models, and syncs skill', async () => {
   let current = makeSnapshot({ skillInstalled: false })
   const setProfileCalls: unknown[] = []

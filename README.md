@@ -33,8 +33,9 @@
 
 - **原生组件面板**（`ui: "components"`，右侧边栏）：
   - 顶部实时模型目录计数与上次同步时间、多池 5h / 周窗口进度条与一键解除冷却；
-  - **路由日志**：完整展示来源（`编排路由` / `手动启动`）、目标模型、思考强度、抽象档位、路由理由、Run/Task/Dispatch ID、耗时，支持多维筛选与一键聚焦对应子话题；
-  - **活跃子话题**：管理当前运行中的 Orca Worker，支持一键聚焦、保持打开（`keep-open`）或终止（`worker-stop`）；
+  - **路由日志**：展示来源（`编排路由` / `手动启动`）、目标模型、思考强度、抽象档位、路由理由、Run/Task/Dispatch ID、耗时和缓存命中率，支持筛选与聚焦对应子话题。
+  - **活跃子话题**：查看缓存命中率，一键聚焦、保持打开（`keep-open`）或终止（`worker-stop`）。
+  - 缓存命中率按缓存读取 Token 数除以输入 Token 总数计算。插件读取本机和运行中的 WSL 发行版内的 Codex、Antigravity 与 Claude 用量。缺少用量或会话关联时显示「暂无数据」，有用量且零命中时显示 `0%`。
   - **策略与槽位**：一键切换「均衡模式 / 质量优先 / 省额优先」，配置各抽象档位首选与排除模型，查看并同步 `/quota-router` 技能；
   - **统计与导出**：按近 24 小时 / 近 7 天 / 全部统计各额度池与档位分布，支持导出 JSON 或 Markdown 报告。
 - **底部状态栏常驻条目**：实时显示当前策略档位、最紧额度池水位与活跃子话题数量。
@@ -171,8 +172,8 @@ npm run release-check    # 执行上述全部发布门禁
 3. 提交改动并打**附注（annotated）语义化版本标签**（`orca plugin update` 会自动跟踪最新的 `vX.Y.Z` 标签）：
    ```bash
    git add -A
-   git commit -m "chore: release v0.6.0"
-   git tag -a v0.6.0 -m "Release v0.6.0"
+   git commit -m "chore: release v0.7.0"
+   git tag -a v0.7.0 -m "Release v0.7.0"
    git push origin main --follow-tags
    ```
 4. 如需登记到自定义 `orca-catalog.json`，执行 `node scripts/release.mjs --release-entry` 获取精确的发布条目并原样粘贴至 Catalog 清单。

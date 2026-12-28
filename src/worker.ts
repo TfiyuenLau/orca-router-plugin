@@ -7,6 +7,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { inferPoolId, probeInstalledModels, resolveOrcaCli } from './core/model-catalog.ts'
 import { computeDualWindowHealth, probeAllQuotas } from './core/quota-probe.ts'
 import { applySlotOverride, clearSlotOverrides } from './core/router-engine.ts'
+import { collectSessionCacheUsage } from './core/session-cache.mjs'
 import {
   clearLogs,
   computeStats,
@@ -18,6 +19,7 @@ import {
   updateLogEntry,
   writeState
 } from './core/state-store.ts'
+import { collectWslSessionCacheUsage } from './core/wsl-session-cache.ts'
 import './protocol.ts'
 import { getInstalledSkillPath, isSkillInstalled, syncSkillToUser } from './skill-sync.ts'
 import {
@@ -28,6 +30,7 @@ import {
   type RouterThresholds,
   type RoutingLogStatus,
   type RoutingProfile,
+  type SessionCacheUsage,
   type StatsPeriod
 } from './types.ts'
 
@@ -56,6 +59,7 @@ let stateWatchTimer: ReturnType<typeof setInterval> | null = null
 let activeDisposeList: Array<() => void> = []
 let lastError: string | null = null
 let cachedLiveWorkers: ActiveWorkerSummary[] = []
+let cacheUsageByLogId: Record<string, SessionCacheUsage> = {}
 let isRefreshing = false
 let lastModelProbeAt = 0
 let lastObservedStateMtimeMs = 0
@@ -128,6 +132,13 @@ function refreshPoolStatuses(state: RouterState, thresholds: RouterThresholds, n
   return { ...state, cooldowns, pools }
 }
 
+function matchesWorkerLog(
+  log: RouterState['logs'][number], dispatchId: string | null, terminalId: string | null
+): boolean {
+  if (dispatchId && log.dispatchId) return log.dispatchId === dispatchId
+  return Boolean(terminalId && log.terminalId === terminalId)
+}
+
 function buildWorkerSummaries(state: RouterState, liveWorkers: ActiveWorkerSummary[]): ActiveWorkerSummary[] {
   const byKey = new Map<string, ActiveWorkerSummary>()
   for (const lw of liveWorkers) {
@@ -138,9 +149,7 @@ function buildWorkerSummaries(state: RouterState, liveWorkers: ActiveWorkerSumma
   for (const log of state.logs) {
     if (!ACTIVE_STATUSES.has(log.status)) continue
     const existing = liveWorkers.find(
-      (w) =>
-        (log.dispatchId && w.dispatchId === log.dispatchId) ||
-        (log.terminalId && w.terminalId === log.terminalId)
+      (w) => matchesWorkerLog(log, w.dispatchId, w.terminalId)
     )
     if (existing) {
       byKey.set(existing.key, {
@@ -179,13 +188,21 @@ function buildWorkerSummaries(state: RouterState, liveWorkers: ActiveWorkerSumma
     }
   }
 
-  return [...byKey.values()].sort((a, b) => b.startedAt - a.startedAt)
+  return [...byKey.values()].map((worker) => {
+    const log = worker.dispatchId
+      ? state.logs.find((entry) => entry.dispatchId === worker.dispatchId)
+      : state.logs.find((entry) => matchesWorkerLog(entry, worker.dispatchId, worker.terminalId))
+    const cacheUsage = cacheUsageByLogId[log?.id ?? worker.key]
+    return cacheUsage ? { ...worker, cacheUsage } : worker
+  }).sort((a, b) => b.startedAt - a.startedAt)
 }
 
 function buildSnapshot(state: RouterState, nowMs = Date.now()): DashboardSnapshot {
   const workers = buildWorkerSummaries(state, cachedLiveWorkers)
   return {
     state,
+    cacheUsageByLogId: Object.fromEntries(state.logs.flatMap(({ id }) =>
+      cacheUsageByLogId[id] ? [[id, cacheUsageByLogId[id]]] : [])),
     workers,
     statsDay: computeStats(state.logs, 'day', nowMs),
     statsWeek: computeStats(state.logs, 'week', nowMs),
@@ -194,6 +211,17 @@ function buildSnapshot(state: RouterState, nowMs = Date.now()): DashboardSnapsho
     skillPath: getInstalledSkillPath(),
     lastError
   }
+}
+
+async function refreshSessionCache(state: RouterState): Promise<void> {
+  const logs = state.logs.filter((log) => log && (log.dispatchId || log.sessionId)).map((log) => ({
+    id: log.id, agent: log.agent, dispatchId: log.dispatchId, sessionId: log.sessionId,
+    createdAt: log.createdAt, endedAt: log.endedAt
+  }))
+  const readings = await Promise.allSettled([collectSessionCacheUsage(logs), collectWslSessionCacheUsage(logs)])
+  const cache = Object.assign({}, cacheUsageByLogId,
+    ...readings.flatMap((reading) => reading.status === 'fulfilled' ? [reading.value] : []))
+  cacheUsageByLogId = Object.fromEntries(logs.filter(({ id }) => cache[id]).map(({ id }) => [id, cache[id]!]))
 }
 
 function mapWorkerState(rawState: unknown): RoutingLogStatus {
@@ -258,9 +286,8 @@ async function pollLiveWorkers(state: RouterState): Promise<ActiveWorkerSummary[
     const status = mapWorkerState(w.outcome === 'in_progress' ? w.outcome : w.state)
     if (!ACTIVE_STATUSES.has(status) && w.terminalState === 'released') continue
 
-    const matchedLog = state.logs.find(
-      (l) => (dispatchId && l.dispatchId === dispatchId) || (terminalId && l.terminalId === terminalId)
-    )
+    const matchedLog = (dispatchId ? state.logs.find((log) => log.dispatchId === dispatchId) : undefined)
+      ?? state.logs.find((log) => matchesWorkerLog(log, dispatchId, terminalId))
     results.push({
       key: dispatchId || terminalId || `${agent}:${taskId || results.length}`,
       dispatchId,
@@ -373,7 +400,8 @@ async function refreshTelemetry(
       shouldModels ? probeInstalledModels() : Promise.resolve(current.models),
       shouldQuotas
         ? probeAllQuotas({ thresholds, cooldowns: current.cooldowns })
-        : Promise.resolve(current.pools)
+        : Promise.resolve(current.pools),
+      refreshSessionCache(current)
     ])
     if (shouldModels && models.length > 0) {
       lastModelProbeAt = Date.now()
@@ -699,12 +727,10 @@ export default function activate(orca: OrcaWorkerApi): void {
           outcomeNote = payload.mainAgent.outcome
         }
 
-        const matched = current.logs.some(
-          (l) =>
-            (payload.terminalId && l.terminalId === payload.terminalId) ||
-            (payload.paneKey && l.paneKey === payload.paneKey)
-        )
-        if (!matched) return
+        const matchesPane = (entry: RouterState['logs'][number]) =>
+          (payload.terminalId && entry.terminalId === payload.terminalId) ||
+          (payload.paneKey && entry.paneKey === payload.paneKey)
+        if (!current.logs.some(matchesPane)) return
 
         const patch = {
           status: nextStatus,
@@ -712,11 +738,15 @@ export default function activate(orca: OrcaWorkerApi): void {
           ...(payload.workspaceId ? { workspaceId: payload.workspaceId } : {}),
           ...(outcomeNote ? { outcomeNote } : {})
         }
-        const next = updateLogEntry(
+        let next = updateLogEntry(
           current,
           { terminalId: payload.terminalId, paneKey: payload.paneKey },
           patch
         )
+        const manual = current.logs.find((entry) => entry.source === 'manual' && matchesPane(entry))
+        if (manual && !manual.sessionId && payload.sessionId) {
+          next = updateLogEntry(next, { id: manual.id }, { sessionId: payload.sessionId })
+        }
         await persistAndBroadcast(orca, next, false)
       })()
     })
@@ -733,6 +763,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 }
 
 export function deactivate(): void {
+  cacheUsageByLogId = {}
   if (pollTimer) {
     clearInterval(pollTimer)
     pollTimer = null

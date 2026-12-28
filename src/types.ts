@@ -115,6 +115,7 @@ export interface RoutingLogEntry {
   taskId: string | null
   dispatchId: string | null
   terminalId: string | null
+  sessionId?: string
   paneKey: string | null
   workspaceId: string | null
   worktree: string | null
@@ -141,6 +142,12 @@ export interface ActiveWorkerSummary {
   startedAt: number
   keepOpen: boolean
   source: RoutingLogSource
+  cacheUsage?: SessionCacheUsage
+}
+
+export interface SessionCacheUsage {
+  inputTokens: number
+  cachedInputTokens: number
 }
 
 export type StatsPeriod = 'day' | 'week' | 'all'
@@ -181,6 +188,7 @@ export interface RouterState {
 
 export interface DashboardSnapshot {
   state: RouterState
+  cacheUsageByLogId?: Record<string, SessionCacheUsage>
   workers: ActiveWorkerSummary[]
   statsDay: RoutingStats
   statsWeek: RoutingStats

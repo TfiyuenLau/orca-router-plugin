@@ -43,6 +43,7 @@ import type {
   RoutingLogStatus,
   RoutingProfile,
   RoutingStats,
+  SessionCacheUsage,
   SlotOverride,
   StatsPeriod
 } from './types.ts'
@@ -50,6 +51,7 @@ import type {
 type PanelTab = 'logs' | 'workers' | 'controls' | 'stats'
 
 const AUTO_MODEL_VALUE = '__auto__'
+const CACHE_PERCENT = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
 const TIER_META: ReadonlyArray<{
   tier: AbstractTier
@@ -570,7 +572,16 @@ function QuotaPoolCard({ pool }: { pool: QuotaPoolSnapshot }) {
   )
 }
 
-function LogItemCard({ entry }: { entry: RoutingLogEntry }) {
+function CacheHitRate({ usage }: { usage?: SessionCacheUsage }) {
+  let label = '暂无数据'
+  if (usage && usage.inputTokens > 0) {
+    const rate = usage.cachedInputTokens / usage.inputTokens
+    label = rate > 0 && rate < 0.001 ? '<0.1%' : rate > 0.999 && rate < 1 ? '>99.9%' : CACHE_PERCENT.format(rate)
+  }
+  return <Text size="xs" muted>缓存命中率 {label}</Text>
+}
+
+function LogItemCard({ entry, cacheUsage }: { entry: RoutingLogEntry; cacheUsage?: SessionCacheUsage }) {
   const canFocus = Boolean(entry.terminalId || entry.workspaceId)
   return (
     <Box border padding="sm" radius="sm" gap="xs">
@@ -595,6 +606,7 @@ function LogItemCard({ entry }: { entry: RoutingLogEntry }) {
         <Text size="xs" muted>
           {poolDisplayLabel(entry.poolId)}
         </Text>
+        <CacheHitRate usage={cacheUsage} />
       </Row>
 
       {entry.routingReason ? (
@@ -680,6 +692,7 @@ function WorkerItemCard({ worker }: { worker: ActiveWorkerSummary }) {
         <Text size="xs" muted>
           {poolDisplayLabel(worker.poolId)}
         </Text>
+        <CacheHitRate usage={worker.cacheUsage} />
         <RelativeTime at={worker.startedAt} format="duration" muted />
       </Row>
 
@@ -868,7 +881,7 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
       ) : (
         <Stack gap="xs">
           {filteredLogs.map((entry) => (
-            <LogItemCard key={entry.id} entry={entry} />
+            <LogItemCard key={entry.id} entry={entry} cacheUsage={snapshot.cacheUsageByLogId?.[entry.id]} />
           ))}
         </Stack>
       )}

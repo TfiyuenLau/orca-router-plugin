@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "quota-router",
   "name": "Quota Router",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "面向 Orca 的模型无关多 Agent 额度路由、编排工作日志与原生侧边栏仪表盘。",
   "license": "LicenseRef-MITNC-1.0",
   "repository": "https://github.com/TfiyuenLau/orca-router-plugin",

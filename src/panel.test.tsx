@@ -557,3 +557,64 @@ test('stats tab renders metrics and exports JSON and Markdown via files.saveAs o
 
   assertClean(view)
 })
+
+test('paginates large log lists (500 entries) and workers to stay within Orca node budget', async () => {
+  const base = makeSnapshot()
+  const manyLogs = Array.from({ length: 500 }, (_, i) => ({
+    ...base.state.logs[0]!,
+    id: `log-many-${i}`,
+    taskTitle: `大型路由任务 #${i + 1}`,
+    runId: `run-${i}`,
+    taskId: `task-${i}`,
+    dispatchId: `ctx-${i}`,
+    outcomeNote: `完成详情 ${i}`,
+    createdAt: NOW - i * 10_000
+  }))
+  const manyWorkers = Array.from({ length: 45 }, (_, i) => ({
+    ...base.workers[0]!,
+    key: `worker-${i}`,
+    title: `活跃子话题 #${i + 1}`,
+    dispatchId: `ctx-w-${i}`,
+    startedAt: NOW - i * 1_000
+  }))
+  const snapshot = makeSnapshot({
+    state: {
+      ...base.state,
+      logs: manyLogs
+    },
+    workers: manyWorkers
+  })
+
+  const host = mockHost({
+    requests: {
+      'router.getState': () => snapshot
+    }
+  })
+
+  const view = (activeView = await mount(panel, { host }))
+  assert.ok(view.find({ text: '第 1 / 17 页 · 共 500 条' }))
+  assert.ok(view.find({ text: '大型路由任务 #1' }))
+  assert.equal(view.find({ text: '大型路由任务 #31' }), null)
+
+  await view.press({ text: '下一页' })
+  assert.ok(view.find({ text: '第 2 / 17 页 · 共 500 条' }))
+  assert.ok(view.find({ text: '大型路由任务 #31' }))
+  assert.equal(view.find({ text: '大型路由任务 #1' }), null)
+
+  // Changing a filter resets pagination back to page 1
+  await view.select({ label: '状态' }, 'working')
+  assert.ok(view.find({ text: '第 1 / 17 页 · 共 500 条' }))
+  assert.ok(view.find({ text: '大型路由任务 #1' }))
+
+  // Switching to workers tab paginates 45 workers cleanly
+  await view.select({ label: '功能视图' }, 'workers')
+  assert.ok(view.find({ text: '第 1 / 2 页 · 共 45 个' }))
+  assert.ok(view.find({ text: '活跃子话题 #1' }))
+  assert.equal(view.find({ text: '活跃子话题 #31' }), null)
+
+  await view.press({ text: '下一页' })
+  assert.ok(view.find({ text: '第 2 / 2 页 · 共 45 个' }))
+  assert.ok(view.find({ text: '活跃子话题 #31' }))
+
+  assertClean(view)
+})

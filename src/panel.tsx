@@ -51,6 +51,8 @@ import type {
 type PanelTab = 'logs' | 'workers' | 'controls' | 'stats'
 
 const AUTO_MODEL_VALUE = '__auto__'
+const LOGS_PAGE_SIZE = 30
+const WORKERS_PAGE_SIZE = 30
 const CACHE_PERCENT = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 
 const TIER_META: ReadonlyArray<{
@@ -125,6 +127,8 @@ const loadingAtom = atom<boolean>(true)
 const refreshingAtom = atom<boolean>(false)
 const actionErrorAtom = atom<string | null>(null)
 const noticeAtom = atom<string | null>(null)
+const logsPageAtom = atom<number>(1)
+const workersPageAtom = atom<number>(1)
 
 const activeTabAtom = atom<PanelTab>('activeTab', 'logs', { persist: 'plugin' })
 const sourceFilterAtom = atom<'all' | RoutingLogSource>('sourceFilter', 'all', { persist: 'plugin' })
@@ -376,6 +380,7 @@ async function handleClearLogs(): Promise<void> {
   try {
     const source = read(sourceFilterAtom)
     const next = await plugin.request('router.clearLogs', { source })
+    set(logsPageAtom, 1)
     set(snapshotAtom, next)
     set(noticeAtom, '已清空路由日志')
   } catch (err) {
@@ -578,7 +583,7 @@ function CacheHitRate({ usage }: { usage?: SessionCacheUsage }) {
     const rate = usage.cachedInputTokens / usage.inputTokens
     label = rate > 0 && rate < 0.001 ? '<0.1%' : rate > 0.999 && rate < 1 ? '>99.9%' : CACHE_PERCENT.format(rate)
   }
-  return <Text size="xs" muted>缓存命中率 {label}</Text>
+  return <Text size="xs" muted>{`缓存命中率 ${label}`}</Text>
 }
 
 function LogItemCard({ entry, cacheUsage }: { entry: RoutingLogEntry; cacheUsage?: SessionCacheUsage }) {
@@ -625,23 +630,23 @@ function LogItemCard({ entry, cacheUsage }: { entry: RoutingLogEntry; cacheUsage
         <Row gap="xs" align="center" wrap>
           {entry.runId ? (
             <Text size="xs" muted>
-              run:{entry.runId}
+              {`run:${entry.runId}`}
             </Text>
           ) : null}
           {entry.taskId ? (
             <Text size="xs" muted>
-              task:{entry.taskId}
+              {`task:${entry.taskId}`}
             </Text>
           ) : null}
           {entry.dispatchId ? (
             <Text size="xs" muted>
-              dispatch:{entry.dispatchId}
+              {`dispatch:${entry.dispatchId}`}
             </Text>
           ) : null}
           <RelativeTime at={entry.createdAt} format="short" muted />
           {entry.durationMs !== null ? (
             <Text size="xs" muted>
-              耗时 {formatDuration(entry.durationMs)}
+              {`耗时 ${formatDuration(entry.durationMs)}`}
             </Text>
           ) : null}
         </Row>
@@ -837,6 +842,11 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
     })
     .sort((a, b) => b.createdAt - a.createdAt)
 
+  const totalPages = Math.max(1, Math.ceil(filteredLogs.length / LOGS_PAGE_SIZE))
+  const currentPage = Math.min(Math.max(1, read(logsPageAtom)), totalPages)
+  const pageStart = (currentPage - 1) * LOGS_PAGE_SIZE
+  const visibleLogs = filteredLogs.slice(pageStart, pageStart + LOGS_PAGE_SIZE)
+
   return (
     <Stack gap="sm">
       <Row wrap gap="xs" align="center">
@@ -845,21 +855,30 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
           labelHidden
           value={sourceFilter}
           options={SOURCE_FILTER_OPTIONS}
-          onChange={(v) => set(sourceFilterAtom, v as 'all' | RoutingLogSource)}
+          onChange={(v) => {
+            set(sourceFilterAtom, v as 'all' | RoutingLogSource)
+            set(logsPageAtom, 1)
+          }}
         />
         <Select
           label="额度池"
           labelHidden
           value={poolFilter}
           options={poolOptions}
-          onChange={(v) => set(poolFilterAtom, v)}
+          onChange={(v) => {
+            set(poolFilterAtom, v)
+            set(logsPageAtom, 1)
+          }}
         />
         <Select
           label="状态"
           labelHidden
           value={statusFilter}
           options={STATUS_FILTER_OPTIONS}
-          onChange={(v) => set(statusFilterAtom, v as 'all' | RoutingLogStatus)}
+          onChange={(v) => {
+            set(statusFilterAtom, v as 'all' | RoutingLogStatus)
+            set(logsPageAtom, 1)
+          }}
         />
         <Button
           variant="ghost"
@@ -872,6 +891,32 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
         </Button>
       </Row>
 
+      {totalPages > 1 ? (
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Text size="xs" muted>
+            {`第 ${currentPage} / ${totalPages} 页 · 共 ${filteredLogs.length} 条`}
+          </Text>
+          <Row gap="xs" align="center">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={currentPage <= 1}
+              onPress={() => set(logsPageAtom, Math.max(1, currentPage - 1))}
+            >
+              上一页
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={currentPage >= totalPages}
+              onPress={() => set(logsPageAtom, Math.min(totalPages, currentPage + 1))}
+            >
+              下一页
+            </Button>
+          </Row>
+        </Row>
+      ) : null}
+
       {filteredLogs.length === 0 ? (
         <EmptyState
           icon="layers"
@@ -880,7 +925,7 @@ function LogsTab({ snapshot }: { snapshot: DashboardSnapshot }) {
         />
       ) : (
         <Stack gap="xs">
-          {filteredLogs.map((entry) => (
+          {visibleLogs.map((entry) => (
             <LogItemCard key={entry.id} entry={entry} cacheUsage={snapshot.cacheUsageByLogId?.[entry.id]} />
           ))}
         </Stack>
@@ -900,9 +945,39 @@ function WorkersTab({ snapshot }: { snapshot: DashboardSnapshot }) {
     )
   }
 
+  const totalPages = Math.max(1, Math.ceil(snapshot.workers.length / WORKERS_PAGE_SIZE))
+  const currentPage = Math.min(Math.max(1, read(workersPageAtom)), totalPages)
+  const pageStart = (currentPage - 1) * WORKERS_PAGE_SIZE
+  const visibleWorkers = snapshot.workers.slice(pageStart, pageStart + WORKERS_PAGE_SIZE)
+
   return (
     <Stack gap="xs">
-      {snapshot.workers.map((w) => (
+      {totalPages > 1 ? (
+        <Row justify="between" align="center" gap="xs" wrap>
+          <Text size="xs" muted>
+            {`第 ${currentPage} / ${totalPages} 页 · 共 ${snapshot.workers.length} 个`}
+          </Text>
+          <Row gap="xs" align="center">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={currentPage <= 1}
+              onPress={() => set(workersPageAtom, Math.max(1, currentPage - 1))}
+            >
+              上一页
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={currentPage >= totalPages}
+              onPress={() => set(workersPageAtom, Math.min(totalPages, currentPage + 1))}
+            >
+              下一页
+            </Button>
+          </Row>
+        </Row>
+      ) : null}
+      {visibleWorkers.map((w) => (
         <WorkerItemCard key={w.key} worker={w} />
       ))}
     </Stack>
@@ -1120,16 +1195,16 @@ export default function Panel() {
             onChange={(v) => set(activeTabAtom, v as PanelTab)}
           >
             <Tab value="logs" label="路由日志" icon="file-text">
-              <LogsTab snapshot={snapshot} />
+              {activeTab === 'logs' ? <LogsTab snapshot={snapshot} /> : null}
             </Tab>
             <Tab value="workers" label="活跃子话题" icon="bot">
-              <WorkersTab snapshot={snapshot} />
+              {activeTab === 'workers' ? <WorkersTab snapshot={snapshot} /> : null}
             </Tab>
             <Tab value="controls" label="策略与槽位" icon="settings">
-              <ControlsTab snapshot={snapshot} />
+              {activeTab === 'controls' ? <ControlsTab snapshot={snapshot} /> : null}
             </Tab>
             <Tab value="stats" label="统计与导出" icon="bar-chart-3">
-              <StatsTab snapshot={snapshot} />
+              {activeTab === 'stats' ? <StatsTab snapshot={snapshot} /> : null}
             </Tab>
           </Tabs>
         </Stack>
